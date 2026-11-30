@@ -122,6 +122,8 @@ class AirtimeController extends Controller
             'amount'  => ['required', 'numeric', 'min:1', 'max:50000'],
             'pin'     => ['nullable', 'digits:4'],
             'transaction_pin' => ['nullable', 'digits:4'],
+            'save_beneficiary' => ['nullable', 'boolean'],
+            'beneficiary_name' => ['nullable', 'string', 'max:100'],
         ]);
 
         $user = auth()->user();
@@ -272,6 +274,24 @@ class AirtimeController extends Controller
         ]);
 
         $freshWallet = $user->fresh()->wallet;
+
+        if ($request->boolean('save_beneficiary')) {
+            try {
+                \App\Models\Beneficiary::updateOrCreate(
+                    [
+                        'user_id'      => $user->id,
+                        'service_type' => 'airtime',
+                        'phone'        => $phone,
+                    ],
+                    [
+                        'network' => $networkKey,
+                        'name'    => $request->input('beneficiary_name') ?: null,
+                    ]
+                );
+            } catch (\Exception $e) {
+                Log::warning('Failed to save airtime beneficiary: ' . $e->getMessage());
+            }
+        }
 
         return response()->json([
             'status'  => true,

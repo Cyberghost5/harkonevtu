@@ -75,8 +75,25 @@ class DataController extends Controller
 
         $discounts = $this->getNetworkDiscounts($user);
 
+        $beneficiaries = \App\Models\Beneficiary::where('user_id', $user->id)
+            ->whereIn('service_type', ['data', 'all'])
+            ->latest()
+            ->get();
+
+        $savedPhones = $beneficiaries->pluck('phone')->toArray();
+
+        $recentRecipients = ServiceTransaction::where('user_id', $user->id)
+            ->where('service_type', 'data')
+            ->where('status', 'success')
+            ->whereNotIn('recipient', $savedPhones)
+            ->select('recipient', 'provider')
+            ->distinct()
+            ->latest('id')
+            ->take(8)
+            ->get();
+
         return view('services.data', compact(
-            'user', 'networks', 'dataTypes', 'history', 'discounts'
+            'user', 'networks', 'dataTypes', 'history', 'discounts', 'beneficiaries', 'recentRecipients'
         ));
     }
 
@@ -131,11 +148,13 @@ class DataController extends Controller
         $validNetworkKeys = NetworkAirtime::where('enabled', true)->pluck('network_key')->implode(',');
 
         $request->validate([
-            'network_key'     => ['required', 'string', 'in:' . $validNetworkKeys],
-            'data_type'       => ['required', 'string'],
-            'plan_id'         => ['required', 'integer', 'exists:data_plans,id'],
-            'phone'           => ['required', 'string', 'regex:/^(0|\+234)[789][01]\d{8}$/'],
-            'transaction_pin' => ['required', 'digits:4'],
+            'network_key'      => ['required', 'string', 'in:' . $validNetworkKeys],
+            'data_type'        => ['required', 'string'],
+            'plan_id'          => ['required', 'integer', 'exists:data_plans,id'],
+            'phone'            => ['required', 'string', 'regex:/^(0|\+234)[789][01]\d{8}$/'],
+            'transaction_pin'  => ['required', 'digits:4'],
+            'save_beneficiary' => ['nullable', 'boolean'],
+            'beneficiary_name' => ['nullable', 'string', 'max:100'],
         ]);
 
         $user    = auth()->user();
@@ -277,6 +296,24 @@ class DataController extends Controller
                 ['api_provider' => $api, 'plan' => $plan->plan_name, 'data_type' => $plan->data_type]
             ),
         ]);
+
+        if ($request->boolean('save_beneficiary')) {
+            try {
+                \App\Models\Beneficiary::updateOrCreate(
+                    [
+                        'user_id'      => $user->id,
+                        'service_type' => 'data',
+                        'phone'        => $phone,
+                    ],
+                    [
+                        'network' => $network->network_key,
+                        'name'    => $request->input('beneficiary_name') ?: null,
+                    ]
+                );
+            } catch (\Exception $e) {
+                Log::warning('Failed to save data beneficiary: ' . $e->getMessage());
+            }
+        }
 
         return response()->json([
             'success'   => true,

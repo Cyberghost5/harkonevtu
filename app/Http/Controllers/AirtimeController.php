@@ -33,7 +33,24 @@ class AirtimeController extends Controller
 
         $discounts = $this->getNetworkDiscounts($user);
 
-        return view('services.airtime', compact('user', 'history', 'networks', 'discounts'));
+        $beneficiaries = \App\Models\Beneficiary::where('user_id', $user->id)
+            ->whereIn('service_type', ['airtime', 'all'])
+            ->latest()
+            ->get();
+
+        $savedPhones = $beneficiaries->pluck('phone')->toArray();
+
+        $recentRecipients = ServiceTransaction::where('user_id', $user->id)
+            ->where('service_type', 'airtime')
+            ->where('status', 'success')
+            ->whereNotIn('recipient', $savedPhones)
+            ->select('recipient', 'provider')
+            ->distinct()
+            ->latest('id')
+            ->take(8)
+            ->get();
+
+        return view('services.airtime', compact('user', 'history', 'networks', 'discounts', 'beneficiaries', 'recentRecipients'));
     }
 
     public function purchase(Request $request): JsonResponse
@@ -46,10 +63,12 @@ class AirtimeController extends Controller
         $validNetworkKeys = NetworkAirtime::where('enabled', true)->pluck('network_key')->implode(',');
 
         $request->validate([
-            'network'         => ['required', 'string', 'in:' . $validNetworkKeys],
-            'phone'           => ['required', 'string', 'regex:/^(0|\+234)[789][01]\d{8}$/'],
-            'amount'          => ['required', 'numeric', 'min:1', 'max:50000'],
-            'transaction_pin' => ['required', 'digits:4'],
+            'network'          => ['required', 'string', 'in:' . $validNetworkKeys],
+            'phone'            => ['required', 'string', 'regex:/^(0|\+234)[789][01]\d{8}$/'],
+            'amount'           => ['required', 'numeric', 'min:1', 'max:50000'],
+            'transaction_pin'  => ['required', 'digits:4'],
+            'save_beneficiary' => ['nullable', 'boolean'],
+            'beneficiary_name' => ['nullable', 'string', 'max:100'],
         ]);
 
         $user = auth()->user();
@@ -185,6 +204,24 @@ class AirtimeController extends Controller
             'api_reference'         => $apiRef,
             'api_response'          => array_merge(is_array($apiResponse) ? $apiResponse : ['raw' => $apiResponse], ['api_provider' => $api]),
         ]);
+
+        if ($request->boolean('save_beneficiary')) {
+            try {
+                \App\Models\Beneficiary::updateOrCreate(
+                    [
+                        'user_id'      => $user->id,
+                        'service_type' => 'airtime',
+                        'phone'        => $phone,
+                    ],
+                    [
+                        'network' => $networkKey,
+                        'name'    => $request->input('beneficiary_name') ?: null,
+                    ]
+                );
+            } catch (\Exception $e) {
+                Log::warning('Failed to save airtime beneficiary: ' . $e->getMessage());
+            }
+        }
 
         return response()->json([
             'success' => true,

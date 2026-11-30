@@ -184,6 +184,8 @@ class DataApiController extends Controller
             'plan_id'         => ['required', 'integer', 'exists:data_plans,id'],
             'pin'             => ['nullable', 'digits:4'],
             'transaction_pin' => ['nullable', 'digits:4'],
+            'save_beneficiary' => ['nullable', 'boolean'],
+            'beneficiary_name' => ['nullable', 'string', 'max:100'],
         ]);
 
         $user = auth()->user();
@@ -336,6 +338,24 @@ class DataApiController extends Controller
         ]);
 
         $freshWallet = $user->fresh()->wallet;
+
+        if ($request->boolean('save_beneficiary')) {
+            try {
+                \App\Models\Beneficiary::updateOrCreate(
+                    [
+                        'user_id'      => $user->id,
+                        'service_type' => 'data',
+                        'phone'        => $phone,
+                    ],
+                    [
+                        'network' => $networkKey,
+                        'name'    => $request->input('beneficiary_name') ?: null,
+                    ]
+                );
+            } catch (\Exception $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to save data beneficiary: ' . $e->getMessage());
+            }
+        }
 
         return response()->json([
             'status'  => true,

@@ -121,6 +121,49 @@
                         </div>
                         <p id="phone-hint" class="mt-1 text-xs text-slate-400">Enter the recipient's mobile number.</p>
                         <p id="phone-error" class="mt-1 text-xs text-red-500 hidden">Enter a valid Nigerian mobile number.</p>
+
+                        {{-- Beneficiaries & Recent Numbers Suggestions (OPay style) --}}
+                        @if((isset($beneficiaries) && $beneficiaries->isNotEmpty()) || (isset($recentRecipients) && $recentRecipients->isNotEmpty()))
+                        <div class="mt-2.5">
+                            <div class="flex items-center justify-between mb-1.5">
+                                <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Recent / Beneficiaries</span>
+                            </div>
+                            <div class="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                                @if(isset($beneficiaries))
+                                @foreach($beneficiaries as $b)
+                                <button type="button" onclick="selectBeneficiary('{{ $b->phone }}')"
+                                        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-vtu-primary hover:text-vtu-primary dark:hover:border-vtu-primary dark:hover:text-indigo-400 transition shrink-0 shadow-sm">
+                                    <span class="h-2 w-2 rounded-full bg-emerald-500"></span>
+                                    <span>{{ $b->name ? $b->name . ' (' . substr($b->phone, -4) . ')' : $b->phone }}</span>
+                                </button>
+                                @endforeach
+                                @endif
+                                @if(isset($recentRecipients))
+                                @foreach($recentRecipients as $r)
+                                <button type="button" onclick="selectBeneficiary('{{ $r->recipient }}')"
+                                        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-600 dark:text-slate-400 hover:border-vtu-primary hover:text-vtu-primary dark:hover:border-vtu-primary dark:hover:text-indigo-400 transition shrink-0 shadow-sm">
+                                    <span class="h-2 w-2 rounded-full bg-slate-400"></span>
+                                    <span>{{ $r->recipient }}</span>
+                                </button>
+                                @endforeach
+                                @endif
+                            </div>
+                        </div>
+                        @endif
+
+                        {{-- Add to Beneficiary Checkbox --}}
+                        <div class="mt-3 space-y-2">
+                            <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                                <input type="checkbox" id="save-beneficiary" onchange="toggleBeneficiaryName(this)"
+                                       class="rounded border-slate-300 text-vtu-primary focus:ring-vtu-primary h-4 w-4">
+                                <span class="text-xs font-medium text-slate-700 dark:text-slate-300">Add to beneficiary</span>
+                            </label>
+                            <div id="beneficiary-name-wrap" class="hidden">
+                                <input id="beneficiary-name-input" type="text" maxlength="50"
+                                       placeholder="Beneficiary nickname (optional, e.g. Office, Bro)"
+                                       class="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-vtu-primary">
+                            </div>
+                        </div>
                     </div>
 
                     {{-- ── Summary Box ──────────────────────────────────────── --}}
@@ -506,6 +549,21 @@ function initiatePurchase() {
     );
 }
 
+function toggleBeneficiaryName(cb) {
+    const wrap = document.getElementById('beneficiary-name-wrap');
+    if (wrap) {
+        wrap.classList.toggle('hidden', !cb.checked);
+    }
+}
+
+function selectBeneficiary(phone) {
+    const input = document.getElementById('phone-input');
+    if (input) {
+        input.value = phone;
+        onPhoneInput(input);
+    }
+}
+
 async function submitPurchase(pin) {
     const phone   = document.getElementById('phone-input').value.trim();
     const btn     = document.getElementById('buy-btn');
@@ -516,6 +574,9 @@ async function submitPurchase(pin) {
     label.textContent = 'Processing…';
     spinner.classList.remove('hidden');
 
+    const saveBeneficiary = document.getElementById('save-beneficiary')?.checked || false;
+    const beneficiaryName = document.getElementById('beneficiary-name-input')?.value?.trim() || null;
+
     try {
         const resp = await fetch('{{ route("services.data.purchase") }}', {
             method: 'POST',
@@ -524,11 +585,13 @@ async function submitPurchase(pin) {
                 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content,
             },
             body: JSON.stringify({
-                network_key:     selectedNetwork,
-                data_type:       selectedDataType,
-                plan_id:         selectedPlan.id,
-                phone:           phone,
-                transaction_pin: pin,
+                network_key:      selectedNetwork,
+                data_type:        selectedDataType,
+                plan_id:          selectedPlan.id,
+                phone:            phone,
+                transaction_pin:  pin,
+                save_beneficiary: saveBeneficiary,
+                beneficiary_name: beneficiaryName,
             }),
         });
         const json = await resp.json();

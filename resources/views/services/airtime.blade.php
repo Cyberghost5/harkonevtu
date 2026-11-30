@@ -79,6 +79,49 @@
                                    class="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-vtu-primary focus:border-transparent transition"/>
                         </div>
                         <p id="phone-error" class="mt-1.5 text-xs text-red-500 hidden"></p>
+
+                        {{-- Beneficiaries & Recent Numbers Suggestions (OPay style) --}}
+                        @if((isset($beneficiaries) && $beneficiaries->isNotEmpty()) || (isset($recentRecipients) && $recentRecipients->isNotEmpty()))
+                        <div class="mt-2.5">
+                            <div class="flex items-center justify-between mb-1.5">
+                                <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Recent / Beneficiaries</span>
+                            </div>
+                            <div class="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                                @if(isset($beneficiaries))
+                                @foreach($beneficiaries as $b)
+                                <button type="button" onclick="selectBeneficiary('{{ $b->phone }}', '{{ $b->network }}')"
+                                        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 hover:border-vtu-primary hover:text-vtu-primary dark:hover:border-vtu-primary dark:hover:text-indigo-400 transition shrink-0 shadow-sm">
+                                    <span class="h-2 w-2 rounded-full bg-emerald-500"></span>
+                                    <span>{{ $b->name ? $b->name . ' (' . substr($b->phone, -4) . ')' : $b->phone }}</span>
+                                </button>
+                                @endforeach
+                                @endif
+                                @if(isset($recentRecipients))
+                                @foreach($recentRecipients as $r)
+                                <button type="button" onclick="selectBeneficiary('{{ $r->recipient }}', '{{ $r->provider }}')"
+                                        class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-medium text-slate-600 dark:text-slate-400 hover:border-vtu-primary hover:text-vtu-primary dark:hover:border-vtu-primary dark:hover:text-indigo-400 transition shrink-0 shadow-sm">
+                                    <span class="h-2 w-2 rounded-full bg-slate-400"></span>
+                                    <span>{{ $r->recipient }}</span>
+                                </button>
+                                @endforeach
+                                @endif
+                            </div>
+                        </div>
+                        @endif
+
+                        {{-- Add to Beneficiary Checkbox --}}
+                        <div class="mt-3 space-y-2">
+                            <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                                <input type="checkbox" id="save-beneficiary" onchange="toggleBeneficiaryName(this)"
+                                       class="rounded border-slate-300 text-vtu-primary focus:ring-vtu-primary h-4 w-4">
+                                <span class="text-xs font-medium text-slate-700 dark:text-slate-300">Add to beneficiary</span>
+                            </label>
+                            <div id="beneficiary-name-wrap" class="hidden">
+                                <input id="beneficiary-name-input" type="text" maxlength="50"
+                                       placeholder="Beneficiary nickname (optional, e.g. Dad, Sister)"
+                                       class="w-full px-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-1 focus:ring-vtu-primary">
+                            </div>
+                        </div>
                     </div>
 
                     {{-- Amount --}}
@@ -423,8 +466,31 @@
         });
     }
 
+    function toggleBeneficiaryName(cb) {
+        const wrap = document.getElementById('beneficiary-name-wrap');
+        if (wrap) {
+            wrap.classList.toggle('hidden', !cb.checked);
+        }
+    }
+
+    function selectBeneficiary(phone, network) {
+        const input = document.getElementById('phone-input');
+        if (input) {
+            input.value = phone;
+            document.getElementById('phone-error').classList.add('hidden');
+        }
+        if (network) {
+            const btn = document.querySelector(`.network-btn[data-network="${network}"]`);
+            if (btn) selectNetwork(network, btn);
+        }
+        updateSummary();
+    }
+
     async function doAirtimePurchase(phone, amount, pin) {
         setBtnLoading(true);
+
+        const saveBeneficiary = document.getElementById('save-beneficiary')?.checked || false;
+        const beneficiaryName = document.getElementById('beneficiary-name-input')?.value?.trim() || null;
 
         try {
             const res  = await fetch(PURCHASE, {
@@ -434,7 +500,14 @@
                     'Accept':       'application/json',
                     'X-CSRF-TOKEN': CSRF,
                 },
-                body: JSON.stringify({ network: selectedNetwork, phone, amount, transaction_pin: pin }),
+                body: JSON.stringify({
+                    network: selectedNetwork,
+                    phone,
+                    amount,
+                    transaction_pin: pin,
+                    save_beneficiary: saveBeneficiary,
+                    beneficiary_name: beneficiaryName,
+                }),
             });
 
             const data = await res.json();

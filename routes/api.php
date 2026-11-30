@@ -159,6 +159,13 @@ Route::prefix('v1')->group(function () {
         Route::get('/kyc/status',                  [\App\Http\Controllers\Api\v1\Extra\ExtraApiController::class, 'kycStatus']);
         Route::post('/kyc/submit',                 [\App\Http\Controllers\Api\v1\Extra\ExtraApiController::class, 'submitKyc']);
 
+        // Beneficiaries (Airtime & Data)
+        Route::prefix('beneficiaries')->group(function () {
+            Route::get('/',                        [\App\Http\Controllers\Api\v1\Beneficiary\BeneficiaryApiController::class, 'index']);
+            Route::post('/',                       [\App\Http\Controllers\Api\v1\Beneficiary\BeneficiaryApiController::class, 'store']);
+            Route::delete('/{id}',                 [\App\Http\Controllers\Api\v1\Beneficiary\BeneficiaryApiController::class, 'destroy']);
+        });
+
         // Push Notifications & Device Token
         Route::post('/user/device-token',          [\App\Http\Controllers\Api\v1\User\DeviceTokenController::class, 'updateDeviceToken']);
         Route::post('/user/device-token/remove',   [\App\Http\Controllers\Api\v1\User\DeviceTokenController::class, 'removeDeviceToken']);

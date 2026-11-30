@@ -90,6 +90,11 @@ class User extends Authenticatable implements MustVerifyEmail
         return $this->hasMany(VirtualAccount::class);
     }
 
+    public function beneficiaries(): HasMany
+    {
+        return $this->hasMany(Beneficiary::class);
+    }
+
     public function bulkSmsCampaigns(): HasMany
     {
         return $this->hasMany(BulkSmsCampaign::class);
