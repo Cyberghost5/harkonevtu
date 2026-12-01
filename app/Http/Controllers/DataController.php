@@ -85,12 +85,14 @@ class DataController extends Controller
         $recentRecipients = ServiceTransaction::where('user_id', $user->id)
             ->where('service_type', 'data')
             ->where('status', 'success')
-            ->whereNotIn('recipient', $savedPhones)
-            ->select('recipient', 'provider')
-            ->distinct()
+            ->when(!empty($savedPhones), fn ($q) => $q->whereNotIn('recipient', $savedPhones))
+            ->select('id', 'recipient', 'provider')
             ->latest('id')
+            ->take(25)
+            ->get()
+            ->unique('recipient')
             ->take(8)
-            ->get();
+            ->values();
 
         return view('services.data', compact(
             'user', 'networks', 'dataTypes', 'history', 'discounts', 'beneficiaries', 'recentRecipients'

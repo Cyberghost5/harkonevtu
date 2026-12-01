@@ -526,6 +526,11 @@
                 // Reset form
                 document.getElementById('phone-input').value  = '';
                 document.getElementById('amount-input').value = '';
+                const saveCb = document.getElementById('save-beneficiary');
+                if (saveCb) saveCb.checked = false;
+                const nameInput = document.getElementById('beneficiary-name-input');
+                if (nameInput) nameInput.value = '';
+                document.getElementById('beneficiary-name-wrap')?.classList.add('hidden');
                 selectedNetwork = null;
                 document.querySelectorAll('.network-btn').forEach(b => {
                     b.classList.remove('border-yellow-400', 'border-red-400', 'border-green-500', 'border-teal-600');

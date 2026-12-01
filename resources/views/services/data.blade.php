@@ -634,6 +634,11 @@ function resetForm() {
     document.getElementById('phone-section').classList.add('hidden');
     document.getElementById('summary-box').classList.add('hidden');
     document.getElementById('phone-input').value = '';
+    const saveCb = document.getElementById('save-beneficiary');
+    if (saveCb) saveCb.checked = false;
+    const nameInput = document.getElementById('beneficiary-name-input');
+    if (nameInput) nameInput.value = '';
+    document.getElementById('beneficiary-name-wrap')?.classList.add('hidden');
     document.getElementById('plan-list').innerHTML = '';
     updateBuyBtn();
 }

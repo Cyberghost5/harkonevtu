@@ -43,12 +43,14 @@ class AirtimeController extends Controller
         $recentRecipients = ServiceTransaction::where('user_id', $user->id)
             ->where('service_type', 'airtime')
             ->where('status', 'success')
-            ->whereNotIn('recipient', $savedPhones)
-            ->select('recipient', 'provider')
-            ->distinct()
+            ->when(!empty($savedPhones), fn ($q) => $q->whereNotIn('recipient', $savedPhones))
+            ->select('id', 'recipient', 'provider')
             ->latest('id')
+            ->take(25)
+            ->get()
+            ->unique('recipient')
             ->take(8)
-            ->get();
+            ->values();
 
         return view('services.airtime', compact('user', 'history', 'networks', 'discounts', 'beneficiaries', 'recentRecipients'));
     }

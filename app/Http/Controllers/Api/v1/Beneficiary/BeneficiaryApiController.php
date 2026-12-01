@@ -101,9 +101,18 @@ class BeneficiaryApiController extends Controller
         ]);
 
         $user = auth()->user();
-        $phone = preg_replace('/^\+234/', '0', preg_replace('/[^0-9]/', '', $request->phone));
-        if (strlen($phone) === 10 && !str_starts_with($phone, '0')) {
+        $phone = preg_replace('/[^0-9]/', '', $request->phone);
+        if (str_starts_with($phone, '2340')) {
+            $phone = '0' . substr($phone, 4);
+        } elseif (str_starts_with($phone, '0234')) {
+            $phone = '0' . substr($phone, 4);
+        } elseif (str_starts_with($phone, '234') && strlen($phone) >= 13) {
+            $phone = '0' . substr($phone, 3);
+        } elseif (strlen($phone) === 10 && !str_starts_with($phone, '0')) {
             $phone = '0' . $phone;
+        }
+        if (strlen($phone) > 11 && str_starts_with($phone, '0')) {
+            $phone = substr($phone, 0, 11);
         }
 
         $serviceType = $request->input('service_type', 'airtime');
