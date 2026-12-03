@@ -135,12 +135,12 @@ class NineMobileEvcSoapService
         $amountInKobo = (int) round($amountInNaira * 100);
 
         return '<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:com="http://com.cellc.sdf.iway">
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"   xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:com="http://com.cellc.sdf.iway">
    <soapenv:Header/>
    <soapenv:Body>
       <com:SDF_Data>
          <externalReference>' . htmlspecialchars($reference) . '</externalReference>
-         <processTypeID>8799</processTypeID>
+         <processTypeID>9999</processTypeID>
          <sourceID>' . htmlspecialchars($this->sourceId) . '</sourceID>
          <username>' . htmlspecialchars($this->username ?? '') . '</username>
          <password>' . htmlspecialchars($this->password ?? '') . '</password>
