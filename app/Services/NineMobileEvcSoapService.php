@@ -21,7 +21,7 @@ class NineMobileEvcSoapService
 
     public function __construct()
     {
-        $this->endpoint     = AppSetting::get('nine_mobile_evc_endpoint', 'https://10.0.0.1:8080/EVC/SinglePointFulfilment/EVCPinlessInterfaceEndpoint');
+        $this->endpoint     = AppSetting::get('nine_mobile_evc_endpoint', 'http://10.12.18.102:40002/CommonDataModelProcessSoap');
         $this->username     = AppSetting::get('nine_mobile_evc_username');
         $this->password     = AppSetting::get('nine_mobile_evc_password');
         $this->key          = AppSetting::get('nine_mobile_evc_key');
@@ -41,15 +41,19 @@ class NineMobileEvcSoapService
     }
 
     /**
-     * Format recipient phone number.
-     * 9mobile EVC typically expects standard 11-digit MSISDN e.g. "08091234567"
-     * or 234 prefix depending on trade partner profile.
+     * Format recipient phone number to 13-digit MSISDN (e.g. "2348091234567").
      */
     public function formatMsisdn(string $phone): string
     {
         $cleaned = preg_replace('/[^0-9]/', '', $phone);
-        if (str_starts_with($cleaned, '234') && strlen($cleaned) === 13) {
-            return '0' . substr($cleaned, 3);
+        if (str_starts_with($cleaned, '2340') && strlen($cleaned) === 14) {
+            return '234' . substr($cleaned, 4);
+        }
+        if (str_starts_with($cleaned, '0') && strlen($cleaned) === 11) {
+            return '234' . substr($cleaned, 1);
+        }
+        if (strlen($cleaned) === 10 && !str_starts_with($cleaned, '0')) {
+            return '234' . $cleaned;
         }
         return $cleaned;
     }
@@ -79,12 +83,17 @@ class NineMobileEvcSoapService
                 return ['status' => false, 'message' => 'Missing SDF_Data response node in body.'];
             }
 
-            $externalRef = (string) ($sdfData->externalReference ?? '');
-            $processTypeId = (string) ($sdfData->processTypeID ?? '');
+            $headerNode = $sdfData->header ?? $sdfData;
+            $externalRef = (string) ($headerNode->externalReference ?? $sdfData->externalReference ?? '');
+            $processTypeId = (string) ($headerNode->processTypeID ?? $sdfData->processTypeID ?? '');
 
-            $resultNode = $sdfData->result ?? null;
+            $resultNode = $sdfData->result ?? $headerNode->result ?? null;
             if (!$resultNode) {
-                return ['status' => false, 'message' => 'Response structure is missing <result> element.'];
+                if (isset($sdfData->statusCode) || isset($sdfData->errorCode)) {
+                    $resultNode = $sdfData;
+                } else {
+                    return ['status' => false, 'message' => 'Response structure is missing <result> element.'];
+                }
             }
 
             $statusCode = (string) ($resultNode->statusCode ?? '-1');
@@ -101,13 +110,19 @@ class NineMobileEvcSoapService
                 'instanceId'        => $instanceId,
             ];
 
-            // Extract optional parameters array if returned
+            // Extract optional parameters array if returned (supports both attribute and child-node syntax)
             if (isset($sdfData->parameters->parameter)) {
                 foreach ($sdfData->parameters->parameter as $param) {
-                    $pName = (string) ($param->name ?? '');
-                    $pValue = (string) ($param->value ?? '');
-                    if ($pName !== '') {
-                        $data['params'][$pName] = $pValue;
+                    $attrs = $param->attributes();
+                    $attrName = isset($attrs['name']) ? (string) $attrs['name'] : '';
+                    if ($attrName !== '') {
+                        $data['params'][$attrName] = trim((string) $param);
+                    } else {
+                        $pName = (string) ($param->name ?? '');
+                        $pValue = (string) ($param->value ?? '');
+                        if ($pName !== '') {
+                            $data['params'][$pName] = $pValue;
+                        }
                     }
                 }
             }
@@ -127,45 +142,34 @@ class NineMobileEvcSoapService
 
     /**
      * Build SOAP XML payload for Direct Pinless Airtime Recharge.
-     * ProcessTypeID: 8799
+     * ProcessTypeID: 9999
      * Amount is passed in Kobo (Naira * 100).
      */
     public function buildRechargeXml(string $reference, string $msisdn, float $amountInNaira): string
     {
         $amountInKobo = (int) round($amountInNaira * 100);
+        $esc = fn (string $v): string => htmlspecialchars($v, ENT_XML1 | ENT_QUOTES, 'UTF-8');
 
         return '<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"   xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:com="http://com.cellc.sdf.iway">
-   <soapenv:Header/>
-   <soapenv:Body>
-      <com:SDF_Data>
-         <externalReference>' . htmlspecialchars($reference) . '</externalReference>
-         <processTypeID>9999</processTypeID>
-         <sourceID>' . htmlspecialchars($this->sourceId) . '</sourceID>
-         <username>' . htmlspecialchars($this->username ?? '') . '</username>
-         <password>' . htmlspecialchars($this->password ?? '') . '</password>
-         <processFlag>1</processFlag>
-         <parameters>
-            <parameter>
-               <name>RechargeType</name>
-               <value>001</value>
-            </parameter>
-            <parameter>
-               <name>MSISDN</name>
-               <value>' . htmlspecialchars($msisdn) . '</value>
-            </parameter>
-            <parameter>
-               <name>Amount</name>
-               <value>' . htmlspecialchars((string) $amountInKobo) . '</value>
-            </parameter>
-            <parameter>
-               <name>Channel_ID</name>
-               <value>' . htmlspecialchars($this->channelId) . '</value>
-            </parameter>
-         </parameters>
-         <ThirdPartyID>' . htmlspecialchars($this->thirdPartyId) . '</ThirdPartyID>
-      </com:SDF_Data>
-   </soapenv:Body>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<soapenv:Body>
+<SDF_Data xmlns="http://sdf.cellc.net/commonDataModel">
+<header>
+<processTypeID>9999</processTypeID>
+<externalReference>' . $esc($reference) . '</externalReference>
+<sourceID>' . $esc($this->sourceId) . '</sourceID>
+<username>' . $esc($this->username ?? '') . '</username>
+<password>' . $esc($this->password ?? '') . '</password>
+<processFlag>1</processFlag>
+</header>
+<parameters>
+<parameter name="RechargeType">001</parameter>
+<parameter name="MSISDN">' . $esc($msisdn) . '</parameter>
+<parameter name="Amount">' . $esc((string) $amountInKobo) . '</parameter>
+<parameter name="Channel_ID">' . $esc($this->channelId) . '</parameter>
+</parameters>
+</SDF_Data>
+</soapenv:Body>
 </soapenv:Envelope>';
     }
 
@@ -175,26 +179,25 @@ class NineMobileEvcSoapService
      */
     public function buildStatusEnquiryXml(string $reference, string $targetReference): string
     {
+        $esc = fn (string $v): string => htmlspecialchars($v, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+
         return '<?xml version="1.0" encoding="UTF-8"?>
-<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:com="http://com.cellc.sdf.iway">
-   <soapenv:Header/>
-   <soapenv:Body>
-      <com:SDF_Data>
-         <externalReference>' . htmlspecialchars($reference) . '</externalReference>
-         <processTypeID>7911</processTypeID>
-         <sourceID>' . htmlspecialchars($this->sourceId) . '</sourceID>
-         <username>' . htmlspecialchars($this->username ?? '') . '</username>
-         <password>' . htmlspecialchars($this->password ?? '') . '</password>
-         <processFlag>1</processFlag>
-         <parameters>
-            <parameter>
-               <name>TargetExternalReference</name>
-               <value>' . htmlspecialchars($targetReference) . '</value>
-            </parameter>
-         </parameters>
-         <ThirdPartyID>' . htmlspecialchars($this->thirdPartyId) . '</ThirdPartyID>
-      </com:SDF_Data>
-   </soapenv:Body>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<soapenv:Body>
+<SDF_Data xmlns="http://sdf.cellc.net/commonDataModel">
+<header>
+<processTypeID>7911</processTypeID>
+<externalReference>' . $esc($reference) . '</externalReference>
+<sourceID>' . $esc($this->sourceId) . '</sourceID>
+<username>' . $esc($this->username ?? '') . '</username>
+<password>' . $esc($this->password ?? '') . '</password>
+<processFlag>1</processFlag>
+</header>
+<parameters>
+<parameter name="TargetExternalReference">' . $esc($targetReference) . '</parameter>
+</parameters>
+</SDF_Data>
+</soapenv:Body>
 </soapenv:Envelope>';
     }
 
@@ -215,7 +218,7 @@ class NineMobileEvcSoapService
 
         $headers = [
             'Content-Type' => 'text/xml;charset=UTF-8',
-            'SOAPAction'   => 'http://sdf.cellc.net/process',
+            'SOAPAction'   => '"http://sdf.cellc.net/process"',
         ];
 
         if (!empty($this->key)) {
@@ -307,8 +310,10 @@ class NineMobileEvcSoapService
      */
     protected function handleSandboxMock(string $xmlPayload, string $reference): array
     {
-        $msisdn = '08090000000';
-        if (preg_match('/<name>MSISDN<\/name>\s*<value>(.*?)<\/value>/', $xmlPayload, $matches)) {
+        $msisdn = '2348090000000';
+        if (preg_match('/<parameter\s+name="MSISDN">(.*?)<\/parameter>/', $xmlPayload, $matches)) {
+            $msisdn = $matches[1];
+        } elseif (preg_match('/<name>MSISDN<\/name>\s*<value>(.*?)<\/value>/', $xmlPayload, $matches)) {
             $msisdn = $matches[1];
         }
 
@@ -362,7 +367,7 @@ class NineMobileEvcSoapService
             'endpoint'         => $this->endpoint . ' (Sandbox Mock)',
             'method'           => 'POST',
             'payload'          => ['xml' => $xmlPayload],
-            'request_headers'  => ['Content-Type' => 'text/xml', 'SOAPAction' => 'http://sdf.cellc.net/process'],
+            'request_headers'  => ['Content-Type' => 'text/xml;charset=UTF-8', 'SOAPAction' => '"http://sdf.cellc.net/process"'],
             'response'         => $data,
             'http_status'      => 200,
             'response_headers' => ['Content-Type' => 'text/xml'],

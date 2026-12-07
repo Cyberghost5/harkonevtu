@@ -135,4 +135,60 @@ class NineMobileEvcAirtimeIntegrationTest extends TestCase
             'success' => false,
         ]);
     }
+
+    public function test_9mobile_evc_formats_13_digit_msisdn_and_builds_aligned_soap_payload(): void
+    {
+        AppSetting::set('nine_mobile_evc_source_id', 'SRC123');
+        AppSetting::set('nine_mobile_evc_channel_id', 'API');
+        AppSetting::set('nine_mobile_evc_endpoint', 'http://10.12.18.102:40002/CommonDataModelProcessSoap');
+        AppSetting::set('nine_mobile_evc_mode', 'live');
+
+        \Illuminate\Support\Facades\Http::fake([
+            'http://10.12.18.102:40002/CommonDataModelProcessSoap' => \Illuminate\Support\Facades\Http::response(
+                '<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
+  <soapenv:Body>
+    <SDF_Data xmlns="http://sdf.cellc.net/commonDataModel">
+      <header>
+        <processTypeID>9999</processTypeID>
+        <externalReference>REF-9MOB-1</externalReference>
+      </header>
+      <result>
+        <statusCode>0</statusCode>
+        <errorCode>0</errorCode>
+        <errorDescription>Successful</errorDescription>
+        <instanceId>INST-999</instanceId>
+      </result>
+    </SDF_Data>
+  </soapenv:Body>
+</soapenv:Envelope>',
+                200
+            ),
+        ]);
+
+        $service = new \App\Services\NineMobileEvcSoapService();
+        $this->assertSame('2348091234567', $service->formatMsisdn('08091234567'));
+        $this->assertSame('2348091234567', $service->formatMsisdn('+2348091234567'));
+        $this->assertSame('2348091234567', $service->formatMsisdn('2348091234567'));
+
+        $res = $service->vendAirtime('08091234567', 100, 'REF-9MOB-1');
+
+        $this->assertTrue($res['success']);
+        $this->assertSame('INST-999', $res['reference']);
+
+        \Illuminate\Support\Facades\Http::assertSent(function (\Illuminate\Http\Client\Request $request) {
+            $body = $request->body();
+            return $request->url() === 'http://10.12.18.102:40002/CommonDataModelProcessSoap'
+                && $request->header('SOAPAction')[0] === '"http://sdf.cellc.net/process"'
+                && str_contains($body, '<SDF_Data xmlns="http://sdf.cellc.net/commonDataModel">')
+                && str_contains($body, '<header>')
+                && str_contains($body, '<processTypeID>9999</processTypeID>')
+                && str_contains($body, '<externalReference>REF-9MOB-1</externalReference>')
+                && str_contains($body, '<parameter name="RechargeType">001</parameter>')
+                && str_contains($body, '<parameter name="MSISDN">2348091234567</parameter>')
+                && str_contains($body, '<parameter name="Amount">10000</parameter>')
+                && str_contains($body, '<parameter name="Channel_ID">API</parameter>')
+                && !str_contains($body, '<ThirdPartyID>');
+        });
+    }
 }
