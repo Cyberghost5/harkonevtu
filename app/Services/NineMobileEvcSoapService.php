@@ -41,19 +41,19 @@ class NineMobileEvcSoapService
     }
 
     /**
-     * Format recipient phone number to 13-digit MSISDN (e.g. "2348091234567").
+     * Format recipient phone number to standard 11-digit MSISDN (e.g. "08091234567").
      */
     public function formatMsisdn(string $phone): string
     {
         $cleaned = preg_replace('/[^0-9]/', '', $phone);
         if (str_starts_with($cleaned, '2340') && strlen($cleaned) === 14) {
-            return '234' . substr($cleaned, 4);
+            return '0' . substr($cleaned, 4);
         }
-        if (str_starts_with($cleaned, '0') && strlen($cleaned) === 11) {
-            return '234' . substr($cleaned, 1);
+        if (str_starts_with($cleaned, '234') && strlen($cleaned) === 13) {
+            return '0' . substr($cleaned, 3);
         }
         if (strlen($cleaned) === 10 && !str_starts_with($cleaned, '0')) {
-            return '234' . $cleaned;
+            return '0' . $cleaned;
         }
         return $cleaned;
     }
@@ -165,7 +165,7 @@ class NineMobileEvcSoapService
 <parameters>
 <parameter name="RechargeType">001</parameter>
 <parameter name="MSISDN">' . $esc($msisdn) . '</parameter>
-<parameter name="Amount">' . $esc((string) $amountInKobo) . '</parameter>
+<parameter name="Amount">' . $esc((string) $amountInNaira) . '</parameter>
 <parameter name="Channel_ID">' . $esc($this->channelId) . '</parameter>
 </parameters>
 </SDF_Data>
@@ -310,7 +310,7 @@ class NineMobileEvcSoapService
      */
     protected function handleSandboxMock(string $xmlPayload, string $reference): array
     {
-        $msisdn = '2348090000000';
+        $msisdn = '08090000000';
         if (preg_match('/<parameter\s+name="MSISDN">(.*?)<\/parameter>/', $xmlPayload, $matches)) {
             $msisdn = $matches[1];
         } elseif (preg_match('/<name>MSISDN<\/name>\s*<value>(.*?)<\/value>/', $xmlPayload, $matches)) {

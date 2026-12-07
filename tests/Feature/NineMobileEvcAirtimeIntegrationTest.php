@@ -136,7 +136,7 @@ class NineMobileEvcAirtimeIntegrationTest extends TestCase
         ]);
     }
 
-    public function test_9mobile_evc_formats_13_digit_msisdn_and_builds_aligned_soap_payload(): void
+    public function test_9mobile_evc_formats_11_digit_msisdn_and_builds_aligned_soap_payload(): void
     {
         AppSetting::set('nine_mobile_evc_source_id', 'SRC123');
         AppSetting::set('nine_mobile_evc_channel_id', 'API');
@@ -167,9 +167,9 @@ class NineMobileEvcAirtimeIntegrationTest extends TestCase
         ]);
 
         $service = new \App\Services\NineMobileEvcSoapService();
-        $this->assertSame('2348091234567', $service->formatMsisdn('08091234567'));
-        $this->assertSame('2348091234567', $service->formatMsisdn('+2348091234567'));
-        $this->assertSame('2348091234567', $service->formatMsisdn('2348091234567'));
+        $this->assertSame('08091234567', $service->formatMsisdn('08091234567'));
+        $this->assertSame('08091234567', $service->formatMsisdn('+2348091234567'));
+        $this->assertSame('08091234567', $service->formatMsisdn('2348091234567'));
 
         $res = $service->vendAirtime('08091234567', 100, 'REF-9MOB-1');
 
@@ -185,8 +185,8 @@ class NineMobileEvcAirtimeIntegrationTest extends TestCase
                 && str_contains($body, '<processTypeID>9999</processTypeID>')
                 && str_contains($body, '<externalReference>REF-9MOB-1</externalReference>')
                 && str_contains($body, '<parameter name="RechargeType">001</parameter>')
-                && str_contains($body, '<parameter name="MSISDN">2348091234567</parameter>')
-                && str_contains($body, '<parameter name="Amount">10000</parameter>')
+                && str_contains($body, '<parameter name="MSISDN">08091234567</parameter>')
+                && str_contains($body, '<parameter name="Amount">100</parameter>')
                 && str_contains($body, '<parameter name="Channel_ID">API</parameter>')
                 && !str_contains($body, '<ThirdPartyID>');
         });
