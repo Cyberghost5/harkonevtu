@@ -165,7 +165,7 @@ class NineMobileEvcSoapService
 <parameters>
 <parameter name="RechargeType">001</parameter>
 <parameter name="MSISDN">' . $esc($msisdn) . '</parameter>
-<parameter name="Amount">' . $esc((string) $amountInNaira) . '</parameter>
+<parameter name="Amount">' . $esc((string) $amountInKobo) . '</parameter>
 <parameter name="Channel_ID">' . $esc($this->channelId) . '</parameter>
 </parameters>
 </SDF_Data>
