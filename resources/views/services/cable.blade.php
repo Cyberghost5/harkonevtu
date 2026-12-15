@@ -297,7 +297,8 @@
                         $planName     = $txData['plan']          ?? '-';
                         $customerName = $txData['customer_name'] ?? null;
                     @endphp
-                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                    <tr onclick="window.location='{{ route('transactions.show', ['type' => 'service', 'id' => $tx->id]) }}'"
+                        class="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                         <td class="px-6 py-3.5">
                             <span class="text-xs font-semibold text-slate-700 dark:text-slate-300">{{ $providerName }}</span>
                         </td>

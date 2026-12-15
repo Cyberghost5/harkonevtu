@@ -237,7 +237,8 @@
                         $txQty    = $txData['quantity'] ?? (count($txPins) ?: '-');
                         $txExam   = $txData['exam_type'] ?? $txData['exam_name'] ?? strtoupper($tx->provider);
                     @endphp
-                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                    <tr onclick="window.location='{{ route('transactions.show', ['type' => 'service', 'id' => $tx->id]) }}'"
+                        class="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                         <td class="px-6 py-3.5">
                             <span class="text-xs font-semibold text-slate-700 dark:text-slate-300">{{ $txExam }}</span>
                         </td>
@@ -255,11 +256,11 @@
                         <td class="px-6 py-3.5 text-xs text-slate-500 dark:text-slate-400">
                             {{ $tx->created_at->format('d M Y, H:i') }}
                         </td>
-                        <td class="px-6 py-3.5">
+                        <td class="px-6 py-3.5" onclick="event.stopPropagation()">
                             @if(count($txPins) > 0)
                             <div class="flex items-center gap-1.5">
                                 <button type="button"
-                                        onclick='showPinsModal(@json($txPins), "{{ addslashes($txExam) }}", "{{ addslashes($tx->reference) }}")'
+                                        onclick='event.stopPropagation(); showPinsModal(@json($txPins), "{{ addslashes($txExam) }}", "{{ addslashes($tx->reference) }}")'
                                         class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-50 dark:bg-indigo-500/10 text-vtu-primary hover:bg-indigo-100 dark:hover:bg-indigo-500/20 transition-colors">
                                     <svg class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
@@ -268,6 +269,7 @@
                                     View Pins
                                 </button>
                                 <a href="{{ Route::has('services.epins.download-pdf') ? route('services.epins.download-pdf', ['ids' => $tx->id]) : url('/services/epins/download-pdf?ids=' . $tx->id) }}" target="_blank"
+                                   onclick="event.stopPropagation()"
                                    class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition-colors"
                                    title="Download PDF for this transaction">
                                     <svg class="h-3 w-3 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">

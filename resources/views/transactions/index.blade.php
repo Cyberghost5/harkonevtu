@@ -110,7 +110,8 @@
                         @php
                             $si = $serviceIcons[$tx->service_type] ?? ['icon'=>'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2','bg'=>'bg-slate-100 dark:bg-slate-800','color'=>'text-slate-500'];
                         @endphp
-                        <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                        <tr onclick="window.location='{{ route('transactions.show', ['type' => 'service', 'id' => $tx->id]) }}'"
+                            class="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                             <td class="px-5 py-3.5">
                                 <div class="flex items-center gap-3">
                                     <div class="h-9 w-9 rounded-xl {{ $si['bg'] }} flex items-center justify-center flex-shrink-0">
@@ -150,7 +151,8 @@
                     </thead>
                     <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
                         @foreach ($transactions as $tx)
-                        <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                        <tr onclick="window.location='{{ route('transactions.show', ['type' => 'wallet', 'id' => $tx->id]) }}'"
+                            class="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                             <td class="px-5 py-3.5">
                                 <div class="flex items-center gap-3">
                                     <div class="h-9 w-9 rounded-xl flex items-center justify-center flex-shrink-0 {{ $tx->isCredit() ? 'bg-emerald-50 dark:bg-emerald-500/10' : 'bg-rose-50 dark:bg-rose-500/10' }}">

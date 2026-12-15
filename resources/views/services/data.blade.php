@@ -290,7 +290,8 @@
                         ];
                         $netNames = ['mtn'=>'MTN','airtel'=>'Airtel','glo'=>'Glo','etisalat'=>'9mobile'];
                     @endphp
-                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                    <tr onclick="window.location='{{ route('transactions.show', ['type' => 'service', 'id' => $tx->id]) }}'"
+                        class="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                         <td class="px-6 py-3.5">
                             <span class="inline-flex items-center gap-1.5">
                                 <span class="h-5 w-5 rounded-md {{ $netColors[$tx->provider] ?? 'bg-slate-200' }} text-[8px] font-black flex items-center justify-center">

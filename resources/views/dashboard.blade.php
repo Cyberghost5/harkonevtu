@@ -222,7 +222,7 @@
 <div class="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
     <div class="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800">
         <h2 class="text-sm font-semibold text-slate-900 dark:text-white">Recent Transactions</h2>
-        <a href="#" class="text-xs font-semibold text-indigo-600 hover:underline">View all</a>
+        <a href="{{ route('transactions', ['tab' => 'wallet']) }}" class="text-xs font-semibold text-indigo-600 hover:underline">View all</a>
     </div>
 
     @if ($recentTx->isEmpty())
@@ -238,7 +238,9 @@
     @else
         <ul class="divide-y divide-slate-100 dark:divide-slate-800">
             @foreach ($recentTx as $tx)
-            <li class="flex items-center gap-4 px-5 py-3.5">
+            <li>
+                <a href="{{ route('transactions.show', ['type' => 'wallet', 'id' => $tx->id]) }}"
+                   class="flex items-center gap-4 px-5 py-3.5 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                 <div class="h-9 w-9 rounded-xl flex-shrink-0 flex items-center justify-center
                     {{ $tx->isCredit() ? 'bg-emerald-50 dark:bg-emerald-500/10' : 'bg-rose-50 dark:bg-rose-500/10' }}">
                     <svg class="h-4 w-4 {{ $tx->isCredit() ? 'text-emerald-500' : 'text-rose-500' }}" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -262,6 +264,7 @@
                         {{ ucfirst($tx->status) }}
                     </span>
                 </div>
+                </a>
             </li>
             @endforeach
         </ul>

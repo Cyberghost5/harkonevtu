@@ -256,7 +256,8 @@
                 </thead>
                 <tbody class="divide-y divide-slate-100 dark:divide-slate-700/60">
                     @foreach($history as $tx)
-                    <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                    <tr onclick="window.location='{{ route('transactions.show', ['type' => 'service', 'id' => $tx->id]) }}'"
+                        class="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                         <td class="px-6 py-3.5">
                             <span class="inline-flex items-center gap-1.5">
                                 @php

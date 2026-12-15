@@ -196,7 +196,11 @@ Route::middleware(['auth', 'ensure.verified', 'ensure.pin', 'ensure.not_locked']
     Route::get('/pricing', [PricingController::class, 'index'])->name('pricing');
 
     // ── Transaction History ───────────────────────────────────────────────────
-    Route::get('/transactions', [TransactionController::class, 'index'])->name('transactions');
+    Route::get('/transactions',               [TransactionController::class, 'index'])->name('transactions');
+    Route::get('/transactions/{type}/{id}',   [TransactionController::class, 'show'])
+        ->whereIn('type', ['service', 'wallet'])
+        ->whereNumber('id')
+        ->name('transactions.show');
 
     // ── Contact Support ──────────────────────────────────────────────────────
     Route::get('/support', [SupportController::class, 'index'])->name('support');
