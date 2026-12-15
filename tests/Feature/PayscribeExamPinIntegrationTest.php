@@ -380,4 +380,81 @@ class PayscribeExamPinIntegrationTest extends TestCase
             return in_array('payscribe', $providers);
         });
     }
+
+    public function test_payscribe_message_details_epins_response_and_individual_pdf_download(): void
+    {
+        AppSetting::set('epins_api', 'payscribe');
+
+        // Exact Payscribe NECO response shape reported in production
+        Http::fake([
+            'https://api.payscribe.ng/api/v1/epins/vend' => Http::response([
+                'status'      => true,
+                'description' => 'ePin transaction successful',
+                'message'     => [
+                    'details' => [
+                        'trans_id'           => '8bbabfca-e9b3-46c3-8338-f456d3cfa1c4',
+                        'transaction_status' => 'success',
+                        'ref'                => 'PIN20261215161951KMI2RUWE',
+                        'qty'                => 2,
+                        'amount'             => 4400,
+                        'discount'           => 0,
+                        'total_charge'       => 4400,
+                        'title'              => 'NECO Result Checker',
+                        'epins'              => [
+                            [
+                                'name'   => 'NECO Result Checker',
+                                'pin'    => '737838241222',
+                                'serial' => '',
+                            ],
+                            [
+                                'name'   => 'NECO Result Checker',
+                                'pin'    => '998811223344',
+                                'serial' => 'NECO-SER-02',
+                            ],
+                        ],
+                    ],
+                ],
+                'status_code' => 200,
+            ], 200),
+        ]);
+
+        Sanctum::actingAs($this->user);
+
+        $response = $this->postJson('/api/v1/bills/exam-pins/purchase', [
+            'exam_type_id'    => $this->neco->id,
+            'quantity'        => 2,
+            'phone'           => '08091112233',
+            'transaction_pin' => '1234',
+        ]);
+
+        $response->assertStatus(200);
+        $response->assertJsonPath('status', true);
+        $response->assertJsonPath('data.api_reference', '8bbabfca-e9b3-46c3-8338-f456d3cfa1c4');
+        $response->assertJsonCount(2, 'data.tokens');
+        $response->assertJsonPath('data.tokens.0.pin', '737838241222');
+        $response->assertJsonPath('data.tokens.1.pin', '998811223344');
+
+        $reference = $response->json('data.reference');
+
+        // Also confirm legacy saved records with pins: [] + message.details.epins extract properly
+        $legacyTx = \App\Models\ServiceTransaction::where('reference', $reference)->firstOrFail();
+        $apiResp = $legacyTx->api_response;
+        $apiResp['pins'] = [];
+        $apiResp['tokens'] = [];
+        $legacyTx->update(['api_response' => $apiResp]);
+
+        $extracted = \App\Services\ExamPinA4PdfService::extractNormalizedPins($legacyTx->fresh());
+        $this->assertCount(2, $extracted);
+        $this->assertSame('737838241222', $extracted[0]['pin']);
+        $this->assertSame('998811223344', $extracted[1]['pin']);
+
+        // Individual PDF download by reference & pin_index should return valid PDF without "No exam pins found"
+        $pdfResp = $this->actingAs($this->user)->get(route('services.epins.download-pdf', [
+            'reference' => $reference,
+            'pin_index' => 1,
+        ]));
+        $pdfResp->assertStatus(200);
+        $this->assertStringStartsWith('%PDF-', $pdfResp->getContent());
+        $this->assertStringNotContainsString('No exam pins found', $pdfResp->getContent());
+    }
 }

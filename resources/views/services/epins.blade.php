@@ -204,18 +204,9 @@
     <div class="rounded-2xl bg-white dark:bg-vtu-darkCard border border-slate-200 dark:border-slate-700 shadow-sm overflow-hidden">
         <div class="px-6 py-5 border-b border-slate-100 dark:border-slate-700 flex items-center justify-between">
             <h2 class="text-base font-semibold text-slate-900 dark:text-white">Recent Transactions</h2>
-            <div class="flex items-center gap-3">
-                @if($history->isNotEmpty())
-                <a href="{{ Route::has('services.epins.download-pdf') ? route('services.epins.download-pdf') : url('/services/epins/download-pdf') }}" target="_blank"
-                   class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition-colors">
-                    <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-                    </svg>
-                    Download PDF (A4)
-                </a>
-                <span class="text-xs text-slate-500 dark:text-slate-400">{{ $history->total() }} total</span>
-                @endif
-            </div>
+            @if($history->isNotEmpty())
+            <span class="text-xs text-slate-500 dark:text-slate-400">{{ $history->total() }} total</span>
+            @endif
         </div>
 
         @if($history->isEmpty())
@@ -242,9 +233,9 @@
                     @foreach($history as $tx)
                     @php
                         $txData   = $tx->api_response ?? [];
-                        $txPins   = $txData['pins'] ?? [];
-                        $txQty    = $txData['quantity'] ?? count($txPins) ?: '-';
-                        $txExam   = $txData['exam_type'] ?? strtoupper($tx->provider);
+                        $txPins   = \App\Services\ExamPinA4PdfService::extractNormalizedPins($tx);
+                        $txQty    = $txData['quantity'] ?? (count($txPins) ?: '-');
+                        $txExam   = $txData['exam_type'] ?? $txData['exam_name'] ?? strtoupper($tx->provider);
                     @endphp
                     <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
                         <td class="px-6 py-3.5">
@@ -268,7 +259,7 @@
                             @if(count($txPins) > 0)
                             <div class="flex items-center gap-1.5">
                                 <button type="button"
-                                        onclick='showPinsModal(@json($txPins), "{{ addslashes($txExam) }}")'
+                                        onclick='showPinsModal(@json($txPins), "{{ addslashes($txExam) }}", "{{ addslashes($tx->reference) }}")'
                                         class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-50 dark:bg-indigo-500/10 text-vtu-primary hover:bg-indigo-100 dark:hover:bg-indigo-500/20 transition-colors">
                                     <svg class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
@@ -278,7 +269,7 @@
                                 </button>
                                 <a href="{{ Route::has('services.epins.download-pdf') ? route('services.epins.download-pdf', ['ids' => $tx->id]) : url('/services/epins/download-pdf?ids=' . $tx->id) }}" target="_blank"
                                    class="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-700 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200 transition-colors"
-                                   title="Download A4 PDF">
+                                   title="Download PDF for this transaction">
                                     <svg class="h-3 w-3 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
                                     </svg>
@@ -548,13 +539,25 @@ async function submitPurchase(pin) {
 }
 
 // ─── Pins Modal ───────────────────────────────────────────────────────────────
+const BASE_PDF_URL = "{{ Route::has('services.epins.download-pdf') ? route('services.epins.download-pdf') : url('/services/epins/download-pdf') }}";
+
 function showPinsModal(pins, examType, reference) {
-    const list     = document.getElementById('pins-modal-list');
-    const subtitle = document.getElementById('pins-modal-subtitle');
-    const refEl    = document.getElementById('pins-modal-ref');
+    const list        = document.getElementById('pins-modal-list');
+    const subtitle    = document.getElementById('pins-modal-subtitle');
+    const refEl       = document.getElementById('pins-modal-ref');
+    const downloadBtn = document.getElementById('pins-modal-download-btn');
 
     subtitle.textContent = examType + (pins.length ? ' – ' + pins.length + ' pin' + (pins.length > 1 ? 's' : '') : '');
     refEl.textContent    = reference ? 'Ref: ' + reference : '';
+
+    if (downloadBtn) {
+        if (reference) {
+            downloadBtn.href = BASE_PDF_URL + '?reference=' + encodeURIComponent(reference);
+            downloadBtn.classList.remove('hidden');
+        } else {
+            downloadBtn.classList.add('hidden');
+        }
+    }
 
     list.innerHTML = '';
     if (!pins || pins.length === 0) {
@@ -563,21 +566,33 @@ function showPinsModal(pins, examType, reference) {
         pins.forEach((item, idx) => {
             const pinValue    = item.pin    ?? '-';
             const serialValue = item.serial ?? null;
+            const singlePdfUrl = reference
+                ? BASE_PDF_URL + '?reference=' + encodeURIComponent(reference) + '&pin_index=' + idx
+                : null;
             const card = document.createElement('div');
             card.className = 'rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3.5';
             card.innerHTML = `
-                <div class="flex items-start justify-between gap-3">
+                <div class="flex items-start justify-between gap-2">
                     <div class="flex-1 min-w-0">
                         <p class="text-xs text-slate-500 dark:text-slate-400 mb-0.5">Pin ${idx + 1}</p>
                         <p class="font-mono font-bold text-sm text-slate-900 dark:text-white break-all">${pinValue}</p>
                         ${serialValue ? `<p class="font-mono text-xs text-slate-500 dark:text-slate-400 mt-0.5">Serial: ${serialValue}</p>` : ''}
                     </div>
-                    <button type="button" onclick="copyPin('${pinValue}', '${serialValue ?? ''}', this)"
-                            class="shrink-0 p-2 rounded-lg text-slate-400 hover:text-vtu-primary hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors">
-                        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/>
-                        </svg>
-                    </button>
+                    <div class="flex items-center gap-1 shrink-0">
+                        ${singlePdfUrl ? `
+                        <a href="${singlePdfUrl}" target="_blank" title="Download this PIN as PDF"
+                           class="p-2 rounded-lg text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-500/10 transition-colors">
+                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+                            </svg>
+                        </a>` : ''}
+                        <button type="button" onclick="copyPin('${pinValue}', '${serialValue ?? ''}', this)" title="Copy PIN"
+                                class="p-2 rounded-lg text-slate-400 hover:text-vtu-primary hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors">
+                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+                            </svg>
+                        </button>
+                    </div>
                 </div>
             `;
             list.appendChild(card);

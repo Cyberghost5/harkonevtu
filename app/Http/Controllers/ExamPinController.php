@@ -58,6 +58,10 @@ class ExamPinController extends Controller
             }
         }
 
+        if ($request->filled('reference')) {
+            $query->where('reference', trim((string) $request->input('reference')));
+        }
+
         if ($request->filled('exam_type') && strtolower($request->exam_type) !== 'all') {
             $query->where('provider', strtolower($request->exam_type));
         }
@@ -72,10 +76,17 @@ class ExamPinController extends Controller
             }
         }
 
+        if ($request->filled('pin_index') && is_numeric($request->input('pin_index'))) {
+            $pinIdx = (int) $request->input('pin_index');
+            $allCards = isset($allCards[$pinIdx]) ? [$allCards[$pinIdx]] : [];
+        }
+
         $pdfService = new \App\Services\ExamPinA4PdfService();
         $pdfContent = $pdfService->generate($allCards);
 
-        $filename = 'Exam_PINs_' . date('Ymd_His') . '.pdf';
+        $refSuffix = $request->filled('reference') ? '_' . preg_replace('/[^A-Za-z0-9_-]/', '', (string) $request->input('reference')) : '_' . date('Ymd_His');
+        $pinSuffix = ($request->filled('pin_index') && is_numeric($request->input('pin_index'))) ? '_PIN' . ((int) $request->input('pin_index') + 1) : '';
+        $filename = 'Exam_PINs' . $refSuffix . $pinSuffix . '.pdf';
 
         return response($pdfContent, 200, [
             'Content-Type'        => 'application/pdf',
@@ -207,7 +218,7 @@ class ExamPinController extends Controller
         // ── 6. Record successful transaction ─────────────────────────────────
         $api = AppSetting::get('epins_api', 'vtpass');
 
-        ServiceTransaction::create([
+        $txRecord = ServiceTransaction::create([
             'user_id'               => $user->id,
             'wallet_transaction_id' => $walletTx->id,
             'service_type'          => 'epin',
@@ -220,19 +231,22 @@ class ExamPinController extends Controller
             'api_response'          => array_merge(is_array($apiResponse) ? $apiResponse : [], [
                 'api_provider' => $api,
                 'exam_type'    => $examType->name,
+                'exam_name'    => $examType->name,
                 'quantity'     => $quantity,
                 'pins'         => $pins,
+                'tokens'       => $pins,
             ]),
         ]);
 
         return response()->json([
-            'success'   => true,
-            'message'   => $examType->name . ' × ' . $quantity . ' purchased successfully.',
-            'pins'      => $pins,
-            'balance'   => '₦' . number_format((float) $wallet->fresh()->balance, 2),
-            'reference' => $reference,
-            'exam_type' => $examType->name,
-            'quantity'  => $quantity,
+            'success'        => true,
+            'message'        => $examType->name . ' × ' . $quantity . ' purchased successfully.',
+            'pins'           => $pins,
+            'balance'        => '₦' . number_format((float) $wallet->fresh()->balance, 2),
+            'reference'      => $reference,
+            'transaction_id' => $txRecord->id,
+            'exam_type'      => $examType->name,
+            'quantity'       => $quantity,
         ]);
     }
 
@@ -566,8 +580,10 @@ class ExamPinController extends Controller
                 ?? $data['data']['reference']
                 ?? $data['data']['transaction_id']
                 ?? $data['data']['ref']
+                ?? $data['details']['trans_id']
                 ?? $data['details']['transid']
                 ?? $data['details']['transaction_id']
+                ?? $data['message']['details']['trans_id']
                 ?? $data['message']['details']['transid']
                 ?? $data['message']['transaction_id']
                 ?? $data['transaction_id']
@@ -630,61 +646,6 @@ class ExamPinController extends Controller
      */
     private function extractPayscribePins(array $data, int $quantity): array
     {
-        $pins = [];
-        $candidates = $data['cards']
-            ?? $data['data']['cards']
-            ?? $data['tokens']
-            ?? $data['data']['tokens']
-            ?? $data['pins']
-            ?? $data['data']['pins']
-            ?? $data['details']['cards']
-            ?? $data['details']['tokens']
-            ?? $data['details']['pins']
-            ?? $data['data']['details']['tokens']
-            ?? $data['data']['details']['pins']
-            ?? [];
-
-        if (is_array($candidates) && !empty($candidates)) {
-            foreach ($candidates as $item) {
-                if (is_array($item)) {
-                    $pin    = $item['pin'] ?? $item['Pin'] ?? $item['token'] ?? $item['code'] ?? '';
-                    $serial = $item['serial'] ?? $item['Serial'] ?? $item['serialnumber'] ?? $item['serial_no'] ?? null;
-                    if ($pin !== '') {
-                        $pins[] = ['pin' => (string) $pin, 'serial' => $serial ? (string) $serial : null];
-                    }
-                } elseif (is_string($item) && trim($item) !== '') {
-                    if (str_contains($item, '<=>')) {
-                        [$p, $s] = explode('<=>', $item, 2);
-                        $pins[] = ['pin' => trim($p), 'serial' => trim($s)];
-                    } elseif (preg_match('/(?:pin|token)[:\s]+([A-Za-z0-9_-]+)/i', $item, $pinMatch)) {
-                        $serial = null;
-                        if (preg_match('/(?:serial|serial\s*no)[:\s]+([A-Za-z0-9_-]+)/i', $item, $serialMatch)) {
-                            $serial = $serialMatch[1];
-                        }
-                        $pins[] = ['pin' => $pinMatch[1], 'serial' => $serial];
-                    } else {
-                        $pins[] = ['pin' => trim($item), 'serial' => null];
-                    }
-                }
-            }
-        }
-
-        if (empty($pins)) {
-            $pool = is_array($data['data'] ?? null) ? array_merge($data, $data['data']) : $data;
-            foreach ($pool as $k => $v) {
-                if (preg_match('/^(pin|token)\d*$/i', (string) $k) && (is_string($v) || is_numeric($v)) && trim((string) $v) !== '') {
-                    $strV = (string) $v;
-                    if (str_contains($strV, '<=>')) {
-                        [$p, $s] = explode('<=>', $strV, 2);
-                        $pins[] = ['pin' => trim($p), 'serial' => trim($s)];
-                    } else {
-                        $serial = $pool['serial'] ?? $pool['serial_no'] ?? $pool['serialnumber'] ?? null;
-                        $pins[] = ['pin' => trim($strV), 'serial' => $serial ? (string) $serial : null];
-                    }
-                }
-            }
-        }
-
-        return $pins;
+        return \App\Services\ExamPinA4PdfService::extractRawPins($data);
     }
 }

@@ -40,6 +40,104 @@ class ExamPinA4PdfService extends Fpdf
     }
 
     /**
+     * Extract raw PIN/serial pairs from a gateway or stored api_response payload.
+     * Supports VTPass, EasyAccess, PrimeBiller, and Payscribe (including message.details.epins).
+     *
+     * @param array<string, mixed> $data
+     * @return array<int, array{pin: string, serial: ?string}>
+     */
+    public static function extractRawPins(array $data): array
+    {
+        $paths = [
+            $data['pins'] ?? null,
+            $data['tokens'] ?? null,
+            $data['cards'] ?? null,
+            $data['epins'] ?? null,
+            $data['message']['details']['epins'] ?? null,
+            $data['message']['details']['cards'] ?? null,
+            $data['message']['details']['tokens'] ?? null,
+            $data['message']['details']['pins'] ?? null,
+            $data['message']['epins'] ?? null,
+            $data['message']['cards'] ?? null,
+            $data['message']['tokens'] ?? null,
+            $data['message']['pins'] ?? null,
+            $data['details']['epins'] ?? null,
+            $data['details']['cards'] ?? null,
+            $data['details']['tokens'] ?? null,
+            $data['details']['pins'] ?? null,
+            $data['data']['epins'] ?? null,
+            $data['data']['cards'] ?? null,
+            $data['data']['tokens'] ?? null,
+            $data['data']['pins'] ?? null,
+            $data['data']['details']['epins'] ?? null,
+            $data['data']['details']['cards'] ?? null,
+            $data['data']['details']['tokens'] ?? null,
+            $data['data']['details']['pins'] ?? null,
+        ];
+
+        $candidates = [];
+        foreach ($paths as $candidate) {
+            if (is_array($candidate) && !empty($candidate)) {
+                $candidates = $candidate;
+                break;
+            }
+        }
+
+        $rawPins = [];
+        foreach ($candidates as $item) {
+            if (is_array($item)) {
+                $pin    = $item['pin'] ?? $item['Pin'] ?? $item['token'] ?? $item['code'] ?? '';
+                $serial = $item['serial'] ?? $item['Serial'] ?? $item['serialnumber'] ?? $item['serial_no'] ?? null;
+                $serialStr = ($serial !== null && trim((string) $serial) !== '') ? trim((string) $serial) : null;
+                if (trim((string) $pin) !== '') {
+                    $rawPins[] = ['pin' => trim((string) $pin), 'serial' => $serialStr];
+                }
+            } elseif (is_string($item) && trim($item) !== '') {
+                if (str_contains($item, '<=>')) {
+                    [$p, $s] = explode('<=>', $item, 2);
+                    $rawPins[] = ['pin' => trim($p), 'serial' => trim($s) !== '' ? trim($s) : null];
+                } elseif (preg_match('/(?:pin|token)[:\s]+([A-Za-z0-9_-]+)/i', $item, $pinMatch)) {
+                    $serial = null;
+                    if (preg_match('/(?:serial|serial\s*no)[:\s]+([A-Za-z0-9_-]+)/i', $item, $serialMatch)) {
+                        $serial = $serialMatch[1];
+                    }
+                    $rawPins[] = ['pin' => $pinMatch[1], 'serial' => $serial];
+                } else {
+                    $rawPins[] = ['pin' => trim($item), 'serial' => null];
+                }
+            }
+        }
+
+        // Check fallback scalar fields (token, pin, token1, etc.)
+        if (empty($rawPins)) {
+            $pool = $data;
+            foreach (['data', 'details'] as $subKey) {
+                if (is_array($data[$subKey] ?? null)) {
+                    $pool = array_merge($pool, $data[$subKey]);
+                }
+            }
+            if (is_array($data['message']['details'] ?? null)) {
+                $pool = array_merge($pool, $data['message']['details']);
+            }
+            foreach ($pool as $k => $v) {
+                if (preg_match('/^(pin|token)\d*$/i', (string) $k) && (is_string($v) || is_numeric($v)) && trim((string) $v) !== '') {
+                    $strV = (string) $v;
+                    if (str_contains($strV, '<=>')) {
+                        [$p, $s] = explode('<=>', $strV, 2);
+                        $rawPins[] = ['pin' => trim($p), 'serial' => trim($s) !== '' ? trim($s) : null];
+                    } else {
+                        $serial = $pool['serial'] ?? $pool['serial_no'] ?? $pool['serialnumber'] ?? null;
+                        $serialStr = ($serial !== null && trim((string) $serial) !== '') ? trim((string) $serial) : null;
+                        $rawPins[] = ['pin' => trim($strV), 'serial' => $serialStr];
+                    }
+                }
+            }
+        }
+
+        return $rawPins;
+    }
+
+    /**
      * Extract normalized pins array from a ServiceTransaction or raw array.
      * Each item: ['pin' => string, 'serial' => ?string, 'exam_name' => string, 'exam_type' => string, 'date' => string, 'reference' => string]
      *
@@ -65,55 +163,16 @@ class ExamPinA4PdfService extends Fpdf
             $date        = !empty($tx['created_at']) ? date('d/m/Y', strtotime($tx['created_at'])) : date('d/m/Y');
         }
 
-        $examName = $apiResponse['exam_name'] ?? strtoupper((string) $provider);
+        $examName = $apiResponse['exam_name']
+            ?? $apiResponse['exam_type']
+            ?? $apiResponse['message']['details']['title']
+            ?? strtoupper((string) $provider);
         if ($examName === 'WAEC') $examName = 'WAEC Result Checker';
         if ($examName === 'NECO') $examName = 'NECO Result Token';
         if ($examName === 'NABTEB') $examName = 'NABTEB Result Checker';
         if ($examName === 'JAMB') $examName = 'JAMB / UTME PIN';
 
-        // Candidates for pins
-        $candidates = $apiResponse['pins']
-            ?? $apiResponse['tokens']
-            ?? $apiResponse['cards']
-            ?? $apiResponse['data']['cards']
-            ?? $apiResponse['data']['tokens']
-            ?? $apiResponse['details']['cards']
-            ?? [];
-
-        $rawPins = [];
-        if (is_array($candidates) && !empty($candidates)) {
-            foreach ($candidates as $item) {
-                if (is_array($item)) {
-                    $pin    = $item['pin'] ?? $item['Pin'] ?? $item['token'] ?? $item['code'] ?? '';
-                    $serial = $item['serial'] ?? $item['Serial'] ?? $item['serialnumber'] ?? $item['serial_no'] ?? null;
-                    if ($pin !== '') {
-                        $rawPins[] = ['pin' => (string) $pin, 'serial' => $serial ? (string) $serial : null];
-                    }
-                } elseif (is_string($item) && trim($item) !== '') {
-                    if (str_contains($item, '<=>')) {
-                        [$p, $s] = explode('<=>', $item, 2);
-                        $rawPins[] = ['pin' => trim($p), 'serial' => trim($s)];
-                    } else {
-                        $rawPins[] = ['pin' => trim($item), 'serial' => null];
-                    }
-                }
-            }
-        }
-
-        // Check fallback fields (token, pin, token1, etc.)
-        if (empty($rawPins)) {
-            $pool = is_array($apiResponse['data'] ?? null) ? array_merge($apiResponse, $apiResponse['data']) : $apiResponse;
-            foreach ($pool as $k => $v) {
-                if (preg_match('/^(pin|token)\d*$/i', (string) $k) && is_string($v) && trim($v) !== '') {
-                    if (str_contains($v, '<=>')) {
-                        [$p, $s] = explode('<=>', $v, 2);
-                        $rawPins[] = ['pin' => trim($p), 'serial' => trim($s)];
-                    } else {
-                        $rawPins[] = ['pin' => trim($v), 'serial' => null];
-                    }
-                }
-            }
-        }
+        $rawPins = is_array($apiResponse) ? self::extractRawPins($apiResponse) : [];
 
         $result = [];
         foreach ($rawPins as $p) {
