@@ -71,6 +71,7 @@ class UserTransactionReceiptTest extends TestCase
         $response->assertSee('737838241222');
         $response->assertSee('SER-001');
         $response->assertSee('window.print()');
+        $response->assertSee('#pin-modal', false);
         $response->assertSee('Share on WhatsApp');
         $response->assertSee('https://wa.me/2348012345678?text=');
     }

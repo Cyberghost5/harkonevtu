@@ -15,8 +15,8 @@
             background: #ffffff !important;
             color: #0f172a !important;
         }
-        body > div,
-        body > div > div,
+        body > div.flex,
+        .flex-1.flex.flex-col,
         main {
             height: auto !important;
             overflow: visible !important;
@@ -25,9 +25,13 @@
             margin: 0 !important;
             background: #ffffff !important;
         }
+        body > div:not(.flex),
         #sidebar,
         header,
         #mobile-overlay,
+        #pin-modal,
+        [role="dialog"],
+        .flex-1 > *:not(main),
         .print\:hidden {
             display: none !important;
         }
@@ -39,7 +43,6 @@
             color: #0f172a !important;
         }
         #receipt-card * {
-            color-adjust: exact !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
         }
