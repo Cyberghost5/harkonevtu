@@ -401,6 +401,91 @@ class AdminSettingsTest extends TestCase
         $this->assertEquals('paystack', AppSetting::get('active_gateway'));
         $this->assertEquals('1.5', AppSetting::get('tx_charge_m2m'));
     }
+
+    public function test_admin_exam_pin_crud_and_api_routing_settings_view(): void
+    {
+        $admin = User::factory()->create([
+            'is_admin' => true,
+            'is_active' => true,
+        ]);
+        $this->actingAs($admin);
+
+        // Configure two exam pin providers so both appear in all per-exam dropdowns
+        AppSetting::set('vtpass_api_key', 'vt_key');
+        AppSetting::set('vtpass_status', '1');
+        AppSetting::set('payscribe_secret_key', 'ps_secret');
+        AppSetting::set('payscribe_status', '1');
+
+        // 1. Index page renders
+        $this->get(route('admin.settings.exam-pins'))
+            ->assertStatus(200)
+            ->assertSee('Exam PIN Types');
+
+        // 2. Store new exam pin type
+        $this->post(route('admin.settings.exam-pins.store'), [
+            'name'                    => 'NBAIS Result Checker PIN',
+            'slug'                    => 'NBAIS',
+            'amount'                  => 1250,
+            'vtpass_service_id'       => '',
+            'easyaccess_endpoint'     => '/api/nbais_v2.php',
+            'primebiller_provider_id' => 4,
+            'payscribe_service_id'    => 'nbais',
+            'instructions'            => 'Check at nbais portal.',
+            'is_active'               => '1',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        $examPin = \App\Models\ExamPinType::where('slug', 'nbais')->firstOrFail();
+        $this->assertEquals(1250.0, (float) $examPin->amount);
+        $this->assertTrue($examPin->is_active);
+
+        // 3. Update existing exam pin type
+        $this->patch(route('admin.settings.exam-pins.update', $examPin->id), [
+            'name'                    => 'NBAIS Updated PIN',
+            'slug'                    => 'nbais',
+            'amount'                  => 1500,
+            'vtpass_service_id'       => 'nbais_vt',
+            'easyaccess_endpoint'     => '/api/nbais_v2.php',
+            'primebiller_provider_id' => 4,
+            'payscribe_service_id'    => 'nbais_ps',
+            'instructions'            => 'Updated instructions.',
+            'is_active'               => '1',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        $examPin->refresh();
+        $this->assertEquals('NBAIS Updated PIN', $examPin->name);
+        $this->assertEquals(1500.0, (float) $examPin->amount);
+        $this->assertEquals('nbais_ps', $examPin->payscribe_service_id);
+
+        // 4. API Settings page renders epins_api fallback + epins_api_nbais with all configured providers
+        $this->get(route('admin.settings.api'))
+            ->assertStatus(200)
+            ->assertSee('name="epins_api"', false)
+            ->assertSee('name="epins_api_nbais"', false)
+            ->assertSee('Use Vtpass')
+            ->assertSee('Use Payscribe');
+
+        // 5. Save per-exam routing alongside fallback
+        $this->post(route('admin.settings.api.update'), [
+            'epins_api'       => 'vtpass',
+            'epins_api_nbais' => 'payscribe',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        $this->assertEquals('payscribe', $examPin->resolveApi());
+
+        // Clear override -> falls back to global epins_api
+        $this->post(route('admin.settings.api.update'), [
+            'epins_api'       => 'vtpass',
+            'epins_api_nbais' => '',
+        ])->assertRedirect()->assertSessionHas('success');
+
+        $this->assertEquals('vtpass', $examPin->resolveApi());
+
+        // 6. Delete exam pin type
+        $this->delete(route('admin.settings.exam-pins.destroy', $examPin->id))
+            ->assertRedirect()->assertSessionHas('success');
+
+        $this->assertDatabaseMissing('exam_pin_types', ['id' => $examPin->id]);
+    }
 }
 
 

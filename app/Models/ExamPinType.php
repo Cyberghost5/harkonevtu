@@ -33,6 +33,20 @@ class ExamPinType extends Model
 
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
+    /**
+     * Resolve the configured API provider for this exam type,
+     * falling back to the global epins_api setting when unselected.
+     */
+    public function resolveApi(): ?string
+    {
+        $specific = AppSetting::get('epins_api_' . $this->slug);
+        if (!empty($specific)) {
+            return $specific;
+        }
+
+        return AppSetting::get('epins_api') ?: null;
+    }
+
     public function idForApi(string $api): ?string
     {
         return match ($api) {

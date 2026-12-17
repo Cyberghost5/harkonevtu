@@ -254,7 +254,7 @@ class ExamPinController extends Controller
 
     private function callExamPinApi(ExamPinType $examType, int $quantity, string $phone, string $reference): array
     {
-        $api = AppSetting::get('epins_api', 'vtpass');
+        $api = $examType->resolveApi() ?? 'vtpass';
 
         return match ($api) {
             'easyaccess'  => $this->callEasyaccessExamPin($examType, $quantity, $reference),

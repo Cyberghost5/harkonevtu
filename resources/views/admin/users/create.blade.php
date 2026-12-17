@@ -56,7 +56,8 @@
                 </div>
             </div>
 
-            <div class="grid grid-cols-3 gap-4">
+            @php $canGrantAdmin = auth()->user()->hasPermission('admins.create'); @endphp
+            <div class="grid {{ $canGrantAdmin ? 'grid-cols-3' : 'grid-cols-2' }} gap-4">
                 <div>
                     <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">User Type</label>
                     <select name="user_type" required class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-vtu-primary/30">
@@ -65,6 +66,7 @@
                     </select>
                     @error('user_type') <span class="text-xs text-red-500 mt-1 block">{{ $message }}</span> @enderror
                 </div>
+                @if($canGrantAdmin)
                 <div>
                     <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Admin Privilege</label>
                     <select name="is_admin" required class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-vtu-primary/30">
@@ -73,6 +75,7 @@
                     </select>
                     @error('is_admin') <span class="text-xs text-red-500 mt-1 block">{{ $message }}</span> @enderror
                 </div>
+                @endif
                 <div>
                     <label class="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1">Account Status</label>
                     <select name="is_active" required class="w-full px-3 py-2 text-sm rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 focus:outline-none focus:ring-2 focus:ring-vtu-primary/30">

@@ -457,4 +457,86 @@ class PayscribeExamPinIntegrationTest extends TestCase
         $this->assertStringStartsWith('%PDF-', $pdfResp->getContent());
         $this->assertStringNotContainsString('No exam pins found', $pdfResp->getContent());
     }
+
+    public function test_per_exam_type_api_override_and_fallback_routing_on_web_and_api(): void
+    {
+        $this->user->wallet->update(['balance' => 25000.00]);
+
+        AppSetting::set('epins_api', 'vtpass');
+        AppSetting::set('epins_api_waec', 'payscribe');
+        AppSetting::set('epins_api_neco', '');
+        AppSetting::set('vtpass_api_key', 'test_vtpass_api_key');
+        AppSetting::set('vtpass_secret_key', 'test_vtpass_secret_key');
+        config([
+            'services.vtpass.base_url'   => 'https://sandbox.vtpass.com',
+            'services.vtpass.api_key'    => 'test_vtpass_api_key',
+            'services.vtpass.secret_key' => 'test_vtpass_secret_key',
+        ]);
+
+        Http::fake([
+            'https://api.payscribe.ng/api/v1/epins/vend' => Http::response([
+                'status' => true,
+                'data'   => [
+                    'trans_id' => 'PS-OVERRIDE-1',
+                    'cards'    => [
+                        ['pin' => '111122223333', 'serial' => 'PS-SER-1'],
+                    ],
+                ],
+            ], 200),
+            '*/api/pay' => Http::response([
+                'code'    => '000',
+                'content' => [
+                    'transactions' => [
+                        'transactionId' => 'VTP-FALLBACK-1',
+                        'token'         => '444455556666',
+                    ],
+                ],
+                'cards' => [
+                    ['pin' => '444455556666', 'serialnumber' => 'VTP-SER-1'],
+                ],
+            ], 200),
+        ]);
+
+        // 1. Web: WAEC overrides to Payscribe, NECO falls back to VTPass
+        $this->actingAs($this->user);
+
+        $this->postJson(route('services.epins.purchase'), [
+            'exam_type_id'    => $this->waec->id,
+            'quantity'        => 1,
+            'phone'           => '08031112233',
+            'transaction_pin' => '1234',
+        ])->assertStatus(200)->assertJsonPath('success', true);
+
+        $this->postJson(route('services.epins.purchase'), [
+            'exam_type_id'    => $this->neco->id,
+            'quantity'        => 1,
+            'phone'           => '08031112233',
+            'transaction_pin' => '1234',
+        ])->assertStatus(200)->assertJsonPath('success', true);
+
+        // 2. Mobile API: WAEC overrides to Payscribe, NECO falls back to VTPass
+        Sanctum::actingAs($this->user);
+
+        $this->postJson('/api/v1/bills/exam-pins/purchase', [
+            'exam_type_id'    => $this->waec->id,
+            'quantity'        => 1,
+            'phone'           => '08031112233',
+            'transaction_pin' => '1234',
+        ])->assertStatus(200)->assertJsonPath('status', true);
+
+        $this->postJson('/api/v1/bills/exam-pins/purchase', [
+            'exam_type_id'    => $this->neco->id,
+            'quantity'        => 1,
+            'phone'           => '08031112233',
+            'transaction_pin' => '1234',
+        ])->assertStatus(200)->assertJsonPath('status', true);
+
+        Http::assertSentCount(4);
+
+        $recorded = Http::recorded();
+        $this->assertStringContainsString('api.payscribe.ng/api/v1/epins/vend', $recorded[0][0]->url());
+        $this->assertStringContainsString('/api/pay', $recorded[1][0]->url());
+        $this->assertStringContainsString('api.payscribe.ng/api/v1/epins/vend', $recorded[2][0]->url());
+        $this->assertStringContainsString('/api/pay', $recorded[3][0]->url());
+    }
 }

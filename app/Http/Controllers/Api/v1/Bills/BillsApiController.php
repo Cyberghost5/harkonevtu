@@ -761,8 +761,8 @@ class BillsApiController extends Controller
             return response()->json(['status' => false, 'message' => $e->getMessage()], 422);
         }
 
-        // Call API Gateway
-        $api = AppSetting::get('epins_api');
+        // Call API Gateway (per-exam-type override -> global epins_api fallback -> configured credentials)
+        $api = $examType->resolveApi();
         if (empty($api)) {
             if (AppSetting::get('payscribe_secret_key') || config('services.payscribe.secret_key')) {
                 $api = 'payscribe';

@@ -357,6 +357,12 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'admin', 'ensure.not
     Route::patch('/settings/data-plans/{id}',      [AdminSettingsController::class, 'updateDataPlan'])->name('settings.data-plans.update')->middleware('permission:settings.update');
     Route::delete('/settings/data-plans/{id}',     [AdminSettingsController::class, 'destroyDataPlan'])->name('settings.data-plans.destroy')->middleware('permission:settings.update');
 
+    // Exam Pin Settings
+    Route::get('/settings/exam-pins',              [AdminSettingsController::class, 'examPins'])->name('settings.exam-pins')->middleware('permission:settings.read');
+    Route::post('/settings/exam-pins',             [AdminSettingsController::class, 'storeExamPin'])->name('settings.exam-pins.store')->middleware('permission:settings.update');
+    Route::patch('/settings/exam-pins/{id}',       [AdminSettingsController::class, 'updateExamPin'])->name('settings.exam-pins.update')->middleware('permission:settings.update');
+    Route::delete('/settings/exam-pins/{id}',      [AdminSettingsController::class, 'destroyExamPin'])->name('settings.exam-pins.destroy')->middleware('permission:settings.update');
+
     // Onboarding Slides Settings
     Route::get('/settings/onboarding',             [AdminSettingsController::class, 'onboardingSlides'])->name('settings.onboarding')->middleware('permission:settings.read');
     Route::post('/settings/onboarding',            [AdminSettingsController::class, 'storeOnboardingSlide'])->name('settings.onboarding.store')->middleware('permission:settings.update');

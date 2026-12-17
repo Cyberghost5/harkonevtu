@@ -323,9 +323,9 @@
                         @endif
                     </div>
 
-                    {{-- Exam Pins — only shows its own integrated providers --}}
+                    {{-- Exam Pins (Default Fallback) — only shows its own integrated providers --}}
                     <div>
-                        <label class="block text-xs font-medium text-slate-500 mb-1">API for Exam Pins (ePins)</label>
+                        <label class="block text-xs font-medium text-slate-500 mb-1">API for Exam Pins (Default Fallback)</label>
                         <select name="epins_api" class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-vtu-primary/30">
                             <option value="">- Select Provider -</option>
                             @foreach($epinsProviders as $p)
@@ -362,6 +362,39 @@
                         <input type="text" name="betting_min_amount" value="{{ $s['betting_min_amount'] ?? '100' }}"
                                class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-vtu-primary/30">
                     </div>
+                </div>
+                @endif
+            </div>
+
+            {{-- ── Exam PIN Type Routing ────────────────────────────────── --}}
+            <div class="px-6 py-6">
+                <h4 class="text-xl font-bold text-slate-800 mb-1">Exam PIN Type API Routing</h4>
+                <p class="text-xs text-slate-400 mb-5">Select a specific API provider per exam type, or leave unselected to use the default Exam Pins fallback API above</p>
+                @if(empty($epinsProviders))
+                <p class="text-sm text-slate-400 italic">No epin-compatible providers have credentials configured.</p>
+                @elseif($examPinTypes->isEmpty())
+                <p class="text-sm text-slate-400 italic">No exam pin types found.</p>
+                @else
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    @foreach($examPinTypes as $examType)
+                    @php $epinKey = 'epins_api_' . $examType->slug; @endphp
+                    <div>
+                        <label class="block text-xs font-medium text-slate-500 mb-1">
+                            {{ $examType->name }} ({{ strtoupper($examType->slug) }})
+                            @if(!$examType->is_active)
+                                <span class="ml-1 text-[10px] font-semibold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded">Inactive</span>
+                            @endif
+                        </label>
+                        <select name="{{ $epinKey }}" class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-vtu-primary/30">
+                            <option value="" {{ ($s[$epinKey] ?? '') === '' ? 'selected' : '' }}>Default (Use Global Exam Pins API)</option>
+                            @foreach($epinsProviders as $p)
+                            <option value="{{ $p }}" {{ ($s[$epinKey] ?? '') === $p ? 'selected' : '' }}>
+                                Use {{ ucfirst($p) }}
+                            </option>
+                            @endforeach
+                        </select>
+                    </div>
+                    @endforeach
                 </div>
                 @endif
             </div>

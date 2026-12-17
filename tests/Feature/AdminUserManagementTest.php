@@ -224,4 +224,153 @@ class AdminUserManagementTest extends TestCase
         $response->assertSee('09023000058');
         $response->assertSee(route('admin.transactions.show', ['type' => 'service', 'id' => $serviceTx->id]));
     }
+
+    public function test_admin_with_admins_permission_can_grant_and_revoke_admin_privilege(): void
+    {
+        $role = \App\Models\Role::create(['name' => 'Admin Manager', 'slug' => 'admin-manager']);
+        $perms = collect([
+            ['name' => 'Users Read', 'slug' => 'users.read', 'module' => 'users', 'action' => 'read'],
+            ['name' => 'Users Create', 'slug' => 'users.create', 'module' => 'users', 'action' => 'create'],
+            ['name' => 'Users Update', 'slug' => 'users.update', 'module' => 'users', 'action' => 'update'],
+            ['name' => 'Admins Create', 'slug' => 'admins.create', 'module' => 'admins', 'action' => 'create'],
+            ['name' => 'Admins Update', 'slug' => 'admins.update', 'module' => 'admins', 'action' => 'update'],
+        ])->map(fn ($p) => \App\Models\Permission::firstOrCreate(['slug' => $p['slug']], $p));
+        $role->permissions()->sync($perms->pluck('id'));
+
+        $admin = User::factory()->create([
+            'is_admin'       => true,
+            'is_super_admin' => false,
+            'is_active'      => true,
+            'role_id'        => $role->id,
+        ]);
+
+        $this->actingAs($admin);
+
+        // Sees dropdown on create form
+        $this->get(route('admin.users.create'))
+            ->assertStatus(200)
+            ->assertSee('name="is_admin"', false);
+
+        // Can create a user directly as admin
+        $this->post(route('admin.users.store'), [
+            'name'            => 'Created Admin',
+            'username'        => 'createdadmin',
+            'email'           => 'createdadmin@example.com',
+            'phone'           => '08099887766',
+            'password'        => 'secret123',
+            'transaction_pin' => '1234',
+            'user_type'       => 'user',
+            'is_admin'        => '1',
+            'is_active'       => '1',
+        ])->assertRedirect(route('admin.users.index'));
+
+        $created = User::where('username', 'createdadmin')->firstOrFail();
+        $this->assertTrue((bool) $created->is_admin);
+        $this->assertFalse((bool) $created->is_super_admin);
+        $this->assertEquals('admin', $created->role);
+
+        // Can promote regular user via edit/update
+        $target = User::factory()->create([
+            'username'  => 'targetuser',
+            'phone'     => '08055443322',
+            'is_admin'  => false,
+            'user_type' => 'user',
+            'role'      => 'user',
+        ]);
+
+        $this->get(route('admin.users.edit', $target))
+            ->assertStatus(200)
+            ->assertSee('name="is_admin"', false);
+
+        $this->patch(route('admin.users.update', $target), [
+            'name'      => $target->name,
+            'username'  => $target->username,
+            'email'     => $target->email,
+            'phone'     => $target->phone,
+            'user_type' => 'user',
+            'is_admin'  => '1',
+            'is_active' => '1',
+        ])->assertSessionHas('success');
+
+        $target->refresh();
+        $this->assertTrue((bool) $target->is_admin);
+        $this->assertEquals('admin', $target->role);
+
+        // Can also revoke admin privilege cleanly
+        $this->patch(route('admin.users.update', $target), [
+            'name'      => $target->name,
+            'username'  => $target->username,
+            'email'     => $target->email,
+            'phone'     => $target->phone,
+            'user_type' => 'user',
+            'is_admin'  => '0',
+            'is_active' => '1',
+        ])->assertSessionHas('success');
+
+        $target->refresh();
+        $this->assertFalse((bool) $target->is_admin);
+        $this->assertEquals('user', $target->role);
+        $this->assertNull($target->role_id);
+    }
+
+    public function test_admin_without_admins_permission_cannot_see_or_modify_admin_privilege(): void
+    {
+        $role = \App\Models\Role::create(['name' => 'User Support', 'slug' => 'user-support']);
+        $perms = collect([
+            ['name' => 'Users Read', 'slug' => 'users.read', 'module' => 'users', 'action' => 'read'],
+            ['name' => 'Users Create', 'slug' => 'users.create', 'module' => 'users', 'action' => 'create'],
+            ['name' => 'Users Update', 'slug' => 'users.update', 'module' => 'users', 'action' => 'update'],
+        ])->map(fn ($p) => \App\Models\Permission::firstOrCreate(['slug' => $p['slug']], $p));
+        $role->permissions()->sync($perms->pluck('id'));
+
+        $admin = User::factory()->create([
+            'is_admin'       => true,
+            'is_super_admin' => false,
+            'is_active'      => true,
+            'role_id'        => $role->id,
+        ]);
+
+        $this->actingAs($admin);
+
+        // Dropdown hidden on create form
+        $this->get(route('admin.users.create'))
+            ->assertStatus(200)
+            ->assertDontSee('name="is_admin"', false);
+
+        // Storing without is_admin succeeds, and forged is_admin=1 is ignored
+        $this->post(route('admin.users.store'), [
+            'name'            => 'Support Created User',
+            'username'        => 'supportcreated',
+            'email'           => 'supportcreated@example.com',
+            'phone'           => '08077665544',
+            'password'        => 'secret123',
+            'transaction_pin' => '1234',
+            'user_type'       => 'user',
+            'is_admin'        => '1',
+            'is_active'       => '1',
+        ])->assertRedirect(route('admin.users.index'));
+
+        $created = User::where('username', 'supportcreated')->firstOrFail();
+        $this->assertFalse((bool) $created->is_admin);
+        $this->assertEquals('user', $created->role);
+
+        // Dropdown hidden on edit form, and forged is_admin=1 is ignored
+        $this->get(route('admin.users.edit', $created))
+            ->assertStatus(200)
+            ->assertDontSee('name="is_admin"', false);
+
+        $this->patch(route('admin.users.update', $created), [
+            'name'      => $created->name,
+            'username'  => $created->username,
+            'email'     => $created->email,
+            'phone'     => $created->phone,
+            'user_type' => 'agent',
+            'is_admin'  => '1',
+            'is_active' => '1',
+        ])->assertSessionHas('success');
+
+        $created->refresh();
+        $this->assertFalse((bool) $created->is_admin);
+        $this->assertEquals('agent', $created->user_type);
+    }
 }

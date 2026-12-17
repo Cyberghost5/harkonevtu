@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\AppSetting;
+use App\Models\ExamPinType;
 use App\Models\OnboardingSlide;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Mail;
@@ -199,6 +200,10 @@ class AdminSettingsController extends Controller
             'service_funding_gateway','service_funding_auto_bank',
             'service_funding_manual','service_funding_coupon',
         ];
+        $examPinTypes = ExamPinType::orderBy('id')->get();
+        foreach ($examPinTypes as $examPinType) {
+            $keys[] = 'epins_api_' . $examPinType->slug;
+        }
         $s = AppSetting::getMany($keys);
 
         // Map and synchronize views settings variables from the database keys
@@ -292,7 +297,8 @@ class AdminSettingsController extends Controller
             's', 'availableProviders',
             'airtimeProviders', 'dataProviders',
             'electricityProviders', 'cableProviders', 'epinsProviders',
-            'datacardProviders', 'airtimePinProviders', 'bettingProviders'
+            'datacardProviders', 'airtimePinProviders', 'bettingProviders',
+            'examPinTypes'
         ));
     }
 
@@ -492,6 +498,70 @@ class AdminSettingsController extends Controller
     {
         \App\Models\DataPlan::findOrFail($id)->delete();
         return back()->with('success', 'Data plan deleted.');
+    }
+
+    // ── Exam Pin Settings ─────────────────────────────────────────────────────
+
+    public function examPins()
+    {
+        $examPins = ExamPinType::orderBy('id')->get();
+        return view('admin.settings.exam-pins', compact('examPins'));
+    }
+
+    public function storeExamPin(Request $request)
+    {
+        $request->merge([
+            'slug' => strtolower(trim((string) $request->input('slug'))),
+        ]);
+
+        $validated = $request->validate([
+            'name'                    => 'required|string|max:120',
+            'slug'                    => 'required|string|max:50|alpha_dash|unique:exam_pin_types,slug',
+            'amount'                  => 'required|numeric|min:0',
+            'vtpass_service_id'       => 'nullable|string|max:100',
+            'easyaccess_endpoint'     => 'nullable|string|max:120',
+            'primebiller_provider_id' => 'nullable|integer|min:0',
+            'payscribe_service_id'    => 'nullable|string|max:100',
+            'instructions'            => 'nullable|string|max:1000',
+        ]);
+
+        ExamPinType::create(array_merge($validated, [
+            'is_active' => $request->boolean('is_active', true),
+        ]));
+
+        return back()->with('success', 'Exam PIN type added.');
+    }
+
+    public function updateExamPin(Request $request, $id)
+    {
+        $examPin = ExamPinType::findOrFail($id);
+
+        $request->merge([
+            'slug' => strtolower(trim((string) $request->input('slug'))),
+        ]);
+
+        $validated = $request->validate([
+            'name'                    => 'required|string|max:120',
+            'slug'                    => 'required|string|max:50|alpha_dash|unique:exam_pin_types,slug,' . $examPin->id,
+            'amount'                  => 'required|numeric|min:0',
+            'vtpass_service_id'       => 'nullable|string|max:100',
+            'easyaccess_endpoint'     => 'nullable|string|max:120',
+            'primebiller_provider_id' => 'nullable|integer|min:0',
+            'payscribe_service_id'    => 'nullable|string|max:100',
+            'instructions'            => 'nullable|string|max:1000',
+        ]);
+
+        $examPin->update(array_merge($validated, [
+            'is_active' => $request->boolean('is_active', false),
+        ]));
+
+        return back()->with('success', 'Exam PIN type updated.');
+    }
+
+    public function destroyExamPin($id)
+    {
+        ExamPinType::findOrFail($id)->delete();
+        return back()->with('success', 'Exam PIN type deleted.');
     }
 
     // ── Onboarding Slides Settings ───────────────────────────────────────────

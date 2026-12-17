@@ -118,7 +118,7 @@ class AdminUserController extends Controller
             'password'        => ['required', 'string', 'min:6'],
             'transaction_pin' => ['required', 'string', 'digits:4'],
             'user_type'       => ['required', Rule::in(['user', 'agent'])],
-            'is_admin'        => ['required', 'boolean'],
+            'is_admin'        => ['sometimes', 'boolean'],
             'is_active'       => ['required', 'boolean'],
         ]);
 
@@ -126,8 +126,10 @@ class AdminUserController extends Controller
         $validated['transaction_pin'] = bcrypt($validated['transaction_pin']);
         $validated['email_verified_at'] = now();
         $validated['phone_verified_at'] = now();
-        if (!auth()->user()->isSuperAdmin()) {
+        if (!auth()->user()->hasPermission('admins.create')) {
             $validated['is_admin'] = false;
+        } else {
+            $validated['is_admin'] = !empty($validated['is_admin']);
         }
         $validated['is_super_admin'] = false;
         $validated['role'] = !empty($validated['is_admin']) ? 'admin' : ($validated['user_type'] === 'agent' ? 'agent' : 'user');
@@ -185,12 +187,20 @@ class AdminUserController extends Controller
             unset($validated['transaction_pin']);
         }
 
-        if (!auth()->user()->isSuperAdmin()) {
+        if (!auth()->user()->hasPermission('admins.update')) {
             unset($validated['is_admin']);
             unset($validated['is_super_admin']);
             unset($validated['role']);
-        } elseif (array_key_exists('is_admin', $validated)) {
-            $validated['role'] = $validated['is_admin'] ? 'admin' : (($validated['user_type'] ?? $user->user_type) === 'agent' ? 'agent' : 'user');
+        } else {
+            unset($validated['is_super_admin']);
+            if (array_key_exists('is_admin', $validated)) {
+                $isAdmin = !empty($validated['is_admin']);
+                $validated['is_admin'] = $isAdmin;
+                $validated['role'] = $isAdmin ? 'admin' : (($validated['user_type'] ?? $user->user_type) === 'agent' ? 'agent' : 'user');
+                if (!$isAdmin) {
+                    $validated['role_id'] = null;
+                }
+            }
         }
 
         $user->update($validated);

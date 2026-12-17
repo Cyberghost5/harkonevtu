@@ -201,6 +201,7 @@
                 </a>
                 @endif
                 @endif
+                @php $pf = 0; @endphp
 
                 @if(auth()->user()->isSuperAdmin() || auth()->user()->canAccess('reports', 'read') || auth()->user()->canAccess('transactions', 'read') || auth()->user()->canAccess('funding', 'read') || auth()->user()->canAccess('coupons', 'read') || auth()->user()->canAccess('airtime_to_cash', 'read'))
                 <p class="px-3 pt-3 pb-1.5 text-[9px] font-bold uppercase tracking-widest" style="color:rgba(255,255,255,0.3)">Finance</p>
@@ -294,6 +295,7 @@
                             ['route' => 'admin.settings.accounts',    'label' => 'Account Settings'],
                             ['route' => 'admin.settings.data-plans',  'label' => 'Data Plan Settings'],
                             ['route' => 'admin.settings.cable-plans', 'label' => 'Cable Plan Settings'],
+                            ['route' => 'admin.settings.exam-pins',   'label' => 'Exam Pin Settings'],
                         ];
                     @endphp
                     @foreach($settingsSubs as $sub)
