@@ -504,9 +504,10 @@ class PayscribePaymentGatewayTest extends TestCase
                 'status'  => true,
                 'message' => [
                     'details' => [
-                        'trans_id' => 'tx_psc_dva_555',
+                        'trans_id' => 'tx-uuid-101',
+                        'ref'      => $ref,
                         'status'   => 'success',
-                        'amount'   => 4500,
+                        'amount'   => 2000,
                         'currency' => 'NGN',
                     ],
                 ],
@@ -569,6 +570,21 @@ class PayscribePaymentGatewayTest extends TestCase
         $payloadJson = json_encode($payloadArray);
         $signature = hash_hmac('sha256', $payloadJson, PayscribePaymentService::getSecretKey());
 
+        Http::fake([
+            '*api.payscribe.ng/api/v1/requery*' => Http::response([
+                'status'  => true,
+                'message' => [
+                    'details' => [
+                        'trans_id' => 'tx-uuid-202',
+                        'ref'      => $ref,
+                        'status'   => 'success',
+                        'amount'   => 1500,
+                        'currency' => 'NGN',
+                    ],
+                ],
+            ], 200),
+        ]);
+
         // Call 1
         $res1 = $this->call('POST', '/webhook/payscribe', [], [], [], [
             'HTTP_X_PAYSCRIBE_SIGNATURE' => $signature,
@@ -621,20 +637,6 @@ class PayscribePaymentGatewayTest extends TestCase
         ];
         $payloadJson = json_encode($payloadArray);
         $signature = hash_hmac('sha256', $payloadJson, PayscribePaymentService::getSecretKey());
-
-        Http::fake([
-            '*api.payscribe.ng/api/v1/requery*' => Http::response([
-                'status'  => true,
-                'message' => [
-                    'details' => [
-                        'trans_id' => 'tx_psc_dva_555',
-                        'status'   => 'success',
-                        'amount'   => 4500,
-                        'currency' => 'NGN',
-                    ],
-                ],
-            ], 200),
-        ]);
 
         $response = $this->call('POST', '/webhook/payscribe', [], [], [], [
             'HTTP_X_PAYSCRIBE_SIGNATURE' => $signature,

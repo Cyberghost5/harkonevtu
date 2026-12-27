@@ -101,7 +101,31 @@ class PaymentWebhookSecurityTest extends TestCase
             'gateway' => 'payscribe',
         ], now()->addHour());
 
-        Http::fake();
+        Http::fake([
+            'https://api.flutterwave.com/v3/transactions/555111/verify' => Http::response([
+                'status' => 'success',
+                'data'   => [
+                    'id'       => 555111,
+                    'tx_ref'   => 'FLW111222333',
+                    'flw_ref'  => 'FLW_REF_555111',
+                    'status'   => 'failed',
+                    'amount'   => 2050,
+                    'currency' => 'NGN',
+                ],
+            ], 200),
+            'https://api.flutterwave.com/v3/transactions/555222/verify' => Http::response([
+                'status' => 'success',
+                'data'   => [
+                    'id'       => 555222,
+                    'tx_ref'   => 'FLW111222333',
+                    'flw_ref'  => 'FLW_REF_555222',
+                    'status'   => 'successful',
+                    'amount'   => 2050,
+                    'currency' => 'NGN',
+                    'customer' => ['email' => $this->user->email],
+                ],
+            ], 200),
+        ]);
 
         // Even with a valid verif-hash, Flutterwave must refuse Payscribe PSC reference!
         $resCross = $this->withHeaders(['verif-hash' => 'flw_secret_hash_abc'])
@@ -129,32 +153,6 @@ class PaymentWebhookSecurityTest extends TestCase
             'total'   => 2050.0,
             'gateway' => 'flutterwave',
         ], now()->addHour());
-
-        Http::fake([
-            'https://api.flutterwave.com/v3/transactions/555111/verify' => Http::response([
-                'status' => 'success',
-                'data'   => [
-                    'id'       => 555111,
-                    'tx_ref'   => 'FLW111222333',
-                    'flw_ref'  => 'FLW_REF_555111',
-                    'status'   => 'failed',
-                    'amount'   => 2050,
-                    'currency' => 'NGN',
-                ],
-            ], 200),
-            'https://api.flutterwave.com/v3/transactions/555222/verify' => Http::response([
-                'status' => 'success',
-                'data'   => [
-                    'id'       => 555222,
-                    'tx_ref'   => 'FLW111222333',
-                    'flw_ref'  => 'FLW_REF_555222',
-                    'status'   => 'successful',
-                    'amount'   => 2050,
-                    'currency' => 'NGN',
-                    'customer' => ['email' => $this->user->email],
-                ],
-            ], 200),
-        ]);
 
         // Fake status=successful in webhook payload, but API says failed -> MUST NOT credit!
         $this->withHeaders(['verif-hash' => 'flw_secret_hash_abc'])
@@ -272,6 +270,9 @@ class PaymentWebhookSecurityTest extends TestCase
         $this->assertFalse((bool) $deleted->is_active);
         $this->assertDatabaseCount('personal_access_tokens', 0);
 
+        // Clear in-memory web guard so auth:sanctum evaluates the revoked Bearer token
+        $this->app['auth']->forgetGuards();
+
         // Revoked token cannot access API
         $this->withHeader('Authorization', 'Bearer ' . $token)
             ->getJson('/api/v1/wallet/balance')
@@ -279,8 +280,11 @@ class PaymentWebhookSecurityTest extends TestCase
 
         // 2. Web self-delete also sets is_active = 0 & revokes Sanctum tokens
         $webUser = User::factory()->create([
-            'password'  => bcrypt('password123'),
-            'is_active' => true,
+            'password'          => bcrypt('password123'),
+            'transaction_pin'   => bcrypt('1234'),
+            'email_verified_at' => now(),
+            'phone_verified_at' => now(),
+            'is_active'         => true,
         ]);
         $webUser->createToken('mobile-app');
         $this->assertDatabaseCount('personal_access_tokens', 1);

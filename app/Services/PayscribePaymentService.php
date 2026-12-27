@@ -67,8 +67,8 @@ class PayscribePaymentService
         $sec = self::getSecretKey();
         $pub = self::getPublicKey();
 
-        // 1. If secret key starts with ps_live, ps_test, ps_sk, sk_, contains sec, or is >= 40 chars
-        if ($sec && (
+        // 1. If secret key starts with ps_live, ps_test, ps_sk, sk_, or is >= 40 chars (never accept pk_ public keys)
+        if ($sec && !str_starts_with($sec, 'pk_') && (
             str_starts_with($sec, 'ps_') ||
             str_starts_with($sec, 'sk_') ||
             strlen($sec) >= 40
@@ -77,7 +77,7 @@ class PayscribePaymentService
         }
 
         // 2. If public key field was populated with the secret key
-        if ($pub && (
+        if ($pub && !str_starts_with($pub, 'pk_') && (
             str_starts_with($pub, 'ps_') ||
             str_starts_with($pub, 'sk_') ||
             strlen($pub) >= 40
@@ -85,7 +85,15 @@ class PayscribePaymentService
             return $pub;
         }
 
-        return $sec ?: $pub;
+        if ($sec && !str_starts_with($sec, 'pk_')) {
+            return $sec;
+        }
+
+        if ($pub && !str_starts_with($pub, 'pk_')) {
+            return $pub;
+        }
+
+        return null;
     }
 
     /**
