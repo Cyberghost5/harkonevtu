@@ -26,6 +26,7 @@ use App\Models\Wallet;
 use App\Models\WalletTransaction;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
 class GeminiSystemToolsService
@@ -254,21 +255,26 @@ class GeminiSystemToolsService
      */
     public function execute(string $name, array $args): array
     {
-        return match ($name) {
-            'get_platform_summary'        => $this->getPlatformSummary($args),
-            'search_users'                => $this->searchUsers($args),
-            'get_user_details'            => $this->getUserDetails($args),
-            'search_service_transactions' => $this->searchServiceTransactions($args),
-            'search_wallet_transactions'  => $this->searchWalletTransactions($args),
-            'query_funding_and_a2c'       => $this->queryFundingAndA2c($args),
-            'query_api_logs'              => $this->queryApiLogs($args),
-            'query_catalog_and_pricing'   => $this->queryCatalogAndPricing($args),
-            'query_communications_and_logs' => $this->queryCommunicationsAndLogs($args),
-            'get_system_config_summary'   => $this->getSystemConfigSummary($args),
-            'list_database_schema'        => $this->listDatabaseSchema($args),
-            'run_readonly_database_query' => $this->runReadonlyDatabaseQuery($args),
-            default                       => ['error' => "Unknown tool: {$name}"],
-        };
+        try {
+            return match ($name) {
+                'get_platform_summary'          => $this->getPlatformSummary($args),
+                'search_users'                  => $this->searchUsers($args),
+                'get_user_details'              => $this->getUserDetails($args),
+                'search_service_transactions'   => $this->searchServiceTransactions($args),
+                'search_wallet_transactions'    => $this->searchWalletTransactions($args),
+                'query_funding_and_a2c'         => $this->queryFundingAndA2c($args),
+                'query_api_logs'                => $this->queryApiLogs($args),
+                'query_catalog_and_pricing'     => $this->queryCatalogAndPricing($args),
+                'query_communications_and_logs' => $this->queryCommunicationsAndLogs($args),
+                'get_system_config_summary'     => $this->getSystemConfigSummary($args),
+                'list_database_schema'          => $this->listDatabaseSchema($args),
+                'run_readonly_database_query'   => $this->runReadonlyDatabaseQuery($args),
+                default                         => ['error' => "Unknown tool: {$name}"],
+            };
+        } catch (\Throwable $e) {
+            Log::warning('Gemini tool execution error', ['tool' => $name, 'error' => $e->getMessage()]);
+            return ['error' => "Tool '{$name}' failed: " . $e->getMessage()];
+        }
     }
 
     private function getPlatformSummary(array $args): array
@@ -436,7 +442,7 @@ class GeminiSystemToolsService
                 'email_verified_at' => optional($user->email_verified_at)->toDateTimeString(),
                 'phone_verified_at' => optional($user->phone_verified_at)->toDateTimeString(),
                 'referral_code'     => $user->referral_code,
-                'referred_count'    => $user->referrals()->count(),
+                'referred_count'    => $user->referral_code ? User::where('referred_by', $user->referral_code)->count() : 0,
                 'created_at'        => optional($user->created_at)->toDateTimeString(),
             ],
             'wallet' => [

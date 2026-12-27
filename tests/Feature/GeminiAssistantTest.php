@@ -269,4 +269,43 @@ class GeminiAssistantTest extends TestCase
             $this->assertArrayHasKey('error', $res, "Expected SQL to be blocked: {$badSql}");
         }
     }
+
+    public function test_all_specialized_system_tools_execute_without_errors(): void
+    {
+        $tools = new GeminiSystemToolsService();
+
+        $summary = $tools->execute('get_platform_summary', ['period' => 'today']);
+        $this->assertArrayHasKey('transactions', $summary);
+
+        $users = $tools->execute('search_users', ['query' => 'Customer']);
+        $this->assertGreaterThanOrEqual(1, $users['count']);
+
+        $details = $tools->execute('get_user_details', ['identifier' => (string) $this->regularUser->id]);
+        $this->assertTrue($details['found']);
+        $this->assertSame(0, $details['profile']['referred_count']);
+
+        $txs = $tools->execute('search_service_transactions', ['status' => 'success']);
+        $this->assertArrayHasKey('transactions', $txs);
+
+        $walletTxs = $tools->execute('search_wallet_transactions', ['type' => 'credit']);
+        $this->assertArrayHasKey('transactions', $walletTxs);
+
+        $funding = $tools->execute('query_funding_and_a2c', ['kind' => 'both']);
+        $this->assertArrayHasKey('funding_requests', $funding);
+
+        $apiLogs = $tools->execute('query_api_logs', []);
+        $this->assertArrayHasKey('logs', $apiLogs);
+
+        $catalog = $tools->execute('query_catalog_and_pricing', ['module' => 'all_summary']);
+        $this->assertArrayHasKey('exam_pin_types', $catalog);
+
+        $comms = $tools->execute('query_communications_and_logs', ['module' => 'login_logs']);
+        $this->assertArrayHasKey('items', $comms);
+
+        $config = $tools->execute('get_system_config_summary', []);
+        $this->assertArrayHasKey('settings', $config);
+
+        $schema = $tools->execute('list_database_schema', []);
+        $this->assertContains('users', $schema['tables']);
+    }
 }
