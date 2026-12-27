@@ -111,6 +111,22 @@ class MonnifyIntegrationTest extends TestCase
         $payloadStr = json_encode($payload);
         $signature = hash_hmac('sha512', $payloadStr, 'mock_monnify_secret_key');
 
+        Http::fake([
+            'https://sandbox.monnify.com/api/v1/auth/login' => Http::response([
+                'requestSuccessful' => true,
+                'responseBody' => ['accessToken' => 'mock_access_token'],
+            ], 200),
+            'https://sandbox.monnify.com/api/v2/transactions/*' => Http::response([
+                'requestSuccessful' => true,
+                'responseBody' => [
+                    'transactionReference' => 'MON_TX_9999',
+                    'paymentStatus'        => 'PAID',
+                    'currencyCode'         => 'NGN',
+                    'amountPaid'           => 1200.00,
+                ],
+            ], 200),
+        ]);
+
         $response = $this->withHeaders([
             'monnify-signature' => $signature,
             'Content-Type' => 'application/json',

@@ -8,6 +8,7 @@ use App\Models\AppSetting;
 use App\Models\User;
 use App\Models\UserLoginLog;
 use App\Models\Wallet;
+use App\Rules\NotDisposableEmail;
 use App\Services\TermiiService;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\JsonResponse;
@@ -80,7 +81,7 @@ class AuthController extends Controller
                     }
                 },
             ],
-            'email'         => ['required', 'string', 'email', 'max:255', 'unique:users,email'],
+            'email'         => ['required', 'string', 'email', 'max:255', 'unique:users,email', new NotDisposableEmail()],
             'phone'         => ['required', 'string', 'max:20', 'unique:users,phone'],
             'password'      => ['required', 'string', 'min:8', 'confirmed'],
             'referral_code' => ['nullable', 'string', 'exists:users,referral_code'],

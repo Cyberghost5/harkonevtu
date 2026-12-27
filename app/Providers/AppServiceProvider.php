@@ -6,6 +6,9 @@ use App\Contracts\GiftingApiTransportInterface;
 use App\Models\AppSetting;
 use App\Services\Gifting\Transports\DirectGiftingApiTransport;
 use App\Services\Gifting\Transports\ProxiedGiftingApiTransport;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
@@ -26,6 +29,23 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        RateLimiter::for('auth-strict', function (Request $request) {
+            $identifier = strtolower((string) ($request->input('email') ?? $request->input('login') ?? ''));
+            return Limit::perMinute(10)->by($identifier . '|' . $request->ip());
+        });
+
+        RateLimiter::for('purchase', function (Request $request) {
+            return Limit::perMinute(20)->by((string) ($request->user()?->id ?: $request->ip()));
+        });
+
+        RateLimiter::for('pin-verify', function (Request $request) {
+            return Limit::perMinute(10)->by(($request->user()?->id ?: 'guest') . '|' . $request->ip());
+        });
+
+        RateLimiter::for('webhooks', function (Request $request) {
+            return Limit::perMinute(120)->by($request->ip());
+        });
+
         // Authorization Gate check for roles & permissions
         \Illuminate\Support\Facades\Gate::before(function ($user, $ability) {
             if (method_exists($user, 'isSuperAdmin') && $user->isSuperAdmin()) {

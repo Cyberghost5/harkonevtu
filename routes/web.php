@@ -54,16 +54,16 @@ Route::view('/terms-of-service', 'terms-of-service')->name('terms-of-service');
 // ── Guest-only routes ─────────────────────────────────────────────────────────
 Route::middleware('guest')->group(function () {
     Route::get('/login',          [AuthController::class, 'showLogin'])->name('login');
-    Route::post('/login',         [AuthController::class, 'login']);
+    Route::post('/login',         [AuthController::class, 'login'])->middleware('throttle:auth-strict');
 
     Route::get('/register',       [AuthController::class, 'showRegister'])->name('register');
-    Route::post('/register',      [AuthController::class, 'register']);
+    Route::post('/register',      [AuthController::class, 'register'])->middleware('throttle:auth-strict');
 
     Route::get('/forgot-password',  [AuthController::class, 'showForgotPassword'])->name('password.request');
-    Route::post('/forgot-password', [AuthController::class, 'sendResetLink'])->name('password.email');
+    Route::post('/forgot-password', [AuthController::class, 'sendResetLink'])->middleware('throttle:auth-strict')->name('password.email');
 
     Route::get('/reset-password/{token}', [AuthController::class, 'showResetPassword'])->name('password.reset');
-    Route::post('/reset-password',        [AuthController::class, 'resetPassword'])->name('password.update');
+    Route::post('/reset-password',        [AuthController::class, 'resetPassword'])->middleware('throttle:auth-strict')->name('password.update');
 
     // Google OAuth Routes
     Route::get('/auth/google/redirect', [AuthController::class, 'redirectToGoogle'])->name('auth.google.redirect');
@@ -72,8 +72,8 @@ Route::middleware('guest')->group(function () {
 
 // ── Login OTP (pre-auth state - no guest or auth middleware) ──────────────────
 Route::get('/login/verify-otp',  [AuthController::class, 'showLoginOtp'])->name('login.otp');
-Route::post('/login/verify-otp', [AuthController::class, 'verifyLoginOtp'])->name('login.otp.verify');
-Route::post('/login/resend-otp', [AuthController::class, 'resendLoginOtp'])->name('login.otp.resend');
+Route::post('/login/verify-otp', [AuthController::class, 'verifyLoginOtp'])->middleware('throttle:auth-strict')->name('login.otp.verify');
+Route::post('/login/resend-otp', [AuthController::class, 'resendLoginOtp'])->middleware('throttle:auth-strict')->name('login.otp.resend');
 
 // ── Auth-only (no verification / PIN required - verification + PIN setup flow) ─
 Route::middleware('auth')->group(function () {
@@ -112,7 +112,7 @@ Route::middleware(['auth', 'ensure.verified', 'ensure.pin', 'ensure.not_locked']
     Route::post('/impersonate/stop', [\App\Http\Controllers\Admin\AdminUserController::class, 'stopImpersonate'])->name('users.impersonate.stop');
 
     // PIN confirmation AJAX
-    Route::post('/pin/verify', [PinController::class, 'verify'])->name('pin.verify');
+    Route::post('/pin/verify', [PinController::class, 'verify'])->middleware('throttle:pin-verify')->name('pin.verify');
 
     // ── Wallet Funding ────────────────────────────────────────────────────────
     Route::prefix('wallet/fund')->name('wallet.fund.')->group(function () {
@@ -123,7 +123,7 @@ Route::middleware(['auth', 'ensure.verified', 'ensure.pin', 'ensure.not_locked']
         Route::get('/coupon',  [WalletFundingController::class, 'coupon'])->name('coupon');
 
         // Gateway: initiate + verify
-        Route::post('/gateway/initiate',           [WalletFundingController::class, 'initiateGateway'])->name('gateway.initiate');
+        Route::post('/gateway/initiate',           [WalletFundingController::class, 'initiateGateway'])->middleware('throttle:purchase')->name('gateway.initiate');
         Route::post('/gateway/verify/paystack',    [WalletFundingController::class, 'verifyPaystack'])->name('gateway.verify.paystack');
         Route::post('/gateway/verify/flutterwave', [WalletFundingController::class, 'verifyFlutterwave'])->name('gateway.verify.flutterwave');
         Route::post('/gateway/verify/monnify',     [WalletFundingController::class, 'verifyMonnify'])->name('gateway.verify.monnify');
@@ -146,46 +146,46 @@ Route::middleware(['auth', 'ensure.verified', 'ensure.pin', 'ensure.not_locked']
         Route::post('/auto/generate', [WalletFundingController::class, 'generateVirtualAccount'])->name('auto.generate');
 
         // Coupon redemption
-        Route::post('/coupon/redeem', [WalletFundingController::class, 'redeemCoupon'])->name('coupon.redeem');
+        Route::post('/coupon/redeem', [WalletFundingController::class, 'redeemCoupon'])->middleware('throttle:purchase')->name('coupon.redeem');
     });
 
     // ── Services ──────────────────────────────────────────────────────────────
     Route::prefix('services')->name('services.')->group(function () {
         Route::get('/airtime',           [AirtimeController::class, 'index'])->name('airtime');
-        Route::post('/airtime/purchase', [AirtimeController::class, 'purchase'])->name('airtime.purchase');
+        Route::post('/airtime/purchase', [AirtimeController::class, 'purchase'])->middleware('throttle:purchase')->name('airtime.purchase');
 
         Route::get('/data',              [DataController::class, 'index'])->name('data');
         Route::post('/data/plans',       [DataController::class, 'getPlans'])->name('data.plans');
-        Route::post('/data/purchase',    [DataController::class, 'purchase'])->name('data.purchase');
+        Route::post('/data/purchase',    [DataController::class, 'purchase'])->middleware('throttle:purchase')->name('data.purchase');
 
         Route::get('/electricity',                 [ElectricityController::class, 'index'])->name('electricity');
         Route::post('/electricity/validate-meter', [ElectricityController::class, 'validateMeter'])->name('electricity.validate');
-        Route::post('/electricity/purchase',       [ElectricityController::class, 'purchase'])->name('electricity.purchase');
+        Route::post('/electricity/purchase',       [ElectricityController::class, 'purchase'])->middleware('throttle:purchase')->name('electricity.purchase');
 
         Route::get('/cable',                   [CableController::class, 'index'])->name('cable');
         Route::post('/cable/plans',            [CableController::class, 'getPlans'])->name('cable.plans');
         Route::post('/cable/validate-card',    [CableController::class, 'validateCard'])->name('cable.validate');
-        Route::post('/cable/purchase',         [CableController::class, 'purchase'])->name('cable.purchase');
+        Route::post('/cable/purchase',         [CableController::class, 'purchase'])->middleware('throttle:purchase')->name('cable.purchase');
 
         Route::get('/epins',              [ExamPinController::class, 'index'])->name('epins');
-        Route::post('/epins/purchase',    [ExamPinController::class, 'purchase'])->name('epins.purchase');
+        Route::post('/epins/purchase',    [ExamPinController::class, 'purchase'])->middleware('throttle:purchase')->name('epins.purchase');
         Route::match(['get', 'post'], '/epins/download-pdf', [ExamPinController::class, 'downloadPdf'])->name('epins.download-pdf');
 
         Route::get('/airtime-to-cash',         [\App\Http\Controllers\AirtimeToCashController::class, 'index'])->name('airtime-to-cash');
-        Route::post('/airtime-to-cash/submit', [\App\Http\Controllers\AirtimeToCashController::class, 'submit'])->name('airtime-to-cash.submit');
+        Route::post('/airtime-to-cash/submit', [\App\Http\Controllers\AirtimeToCashController::class, 'submit'])->middleware('throttle:purchase')->name('airtime-to-cash.submit');
 
         Route::get('/print-pins',            [\App\Http\Controllers\VoucherPrintingController::class, 'index'])->name('print-pins');
-        Route::post('/print-pins/generate',  [\App\Http\Controllers\VoucherPrintingController::class, 'generate'])->name('print-pins.generate');
+        Route::post('/print-pins/generate',  [\App\Http\Controllers\VoucherPrintingController::class, 'generate'])->middleware('throttle:purchase')->name('print-pins.generate');
         Route::get('/print-pins/print',      [\App\Http\Controllers\VoucherPrintingController::class, 'printVouchers'])->name('print-pins.print');
         Route::match(['get', 'post'], '/print-pins/download-pdf', [\App\Http\Controllers\VoucherPrintingController::class, 'downloadPdf'])->name('print-pins.download-pdf');
 
         Route::get('/betting',            [\App\Http\Controllers\BettingController::class, 'index'])->name('betting');
         Route::post('/betting/validate',  [\App\Http\Controllers\BettingController::class, 'validateCustomer'])->name('betting.validate');
-        Route::post('/betting/purchase',  [\App\Http\Controllers\BettingController::class, 'purchase'])->name('betting.purchase');
+        Route::post('/betting/purchase',  [\App\Http\Controllers\BettingController::class, 'purchase'])->middleware('throttle:purchase')->name('betting.purchase');
 
         Route::get('/bulksms',           [\App\Http\Controllers\BulkSmsController::class, 'index'])->name('bulksms');
         Route::post('/bulksms/preview',  [\App\Http\Controllers\BulkSmsController::class, 'preview'])->name('bulksms.preview');
-        Route::post('/bulksms/send',     [\App\Http\Controllers\BulkSmsController::class, 'send'])->name('bulksms.send');
+        Route::post('/bulksms/send',     [\App\Http\Controllers\BulkSmsController::class, 'send'])->middleware('throttle:purchase')->name('bulksms.send');
     });
 
     // ── Referral ──────────────────────────────────────────────────────────────
@@ -236,7 +236,7 @@ Route::middleware(['auth'])->group(function () {
 });
 
 // ── Payment & Provider Webhooks (no auth, no CSRF) ─────────────────────────
-Route::withoutMiddleware(['web'])->group(function () {
+Route::withoutMiddleware(['web'])->middleware('throttle:webhooks')->group(function () {
     Route::post('/webhook/paystack',    [WalletFundingController::class, 'paystackWebhook'])->name('webhook.paystack');
     Route::post('/webhook/flutterwave', [WalletFundingController::class, 'flutterwaveWebhook'])->name('webhook.flutterwave');
     Route::post('/webhook/monnify',     [WalletFundingController::class, 'monnifyWebhook'])->name('webhook.monnify');

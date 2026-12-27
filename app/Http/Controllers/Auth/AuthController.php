@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AppSetting;
 use App\Models\User;
 use App\Models\UserLoginLog;
+use App\Rules\NotDisposableEmail;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -69,6 +70,20 @@ class AuthController extends Controller
             RateLimiter::clear($key);
 
             $user = Auth::user();
+
+            if ($user && $user->is_active === false) {
+                Auth::logout();
+                UserLoginLog::record([
+                    'user_id'           => $user->id,
+                    'email_or_username' => $request->email,
+                    'channel'           => 'web',
+                    'status'            => 'failed',
+                    'failure_reason'    => 'Account deactivated',
+                ]);
+                throw ValidationException::withMessages([
+                    'email' => 'Your account has been deactivated. Please contact support.',
+                ]);
+            }
 
             // If OTP verification is enabled, hold off on full session auth
             if (AppSetting::get('otp_verification', '0') === '1') {
@@ -164,7 +179,7 @@ class AuthController extends Controller
                     }
                 },
             ],
-            'email'    => ['required', 'string', 'email', 'max:255', 'unique:users'],
+            'email'    => ['required', 'string', 'email', 'max:255', 'unique:users', new NotDisposableEmail()],
             'phone'    => ['required', 'string', 'regex:/^0[789]\d{9}$/', 'unique:users'],
             'password' => ['required', 'confirmed', PasswordRule::min(8)],
             'terms'    => ['accepted'],
@@ -197,6 +212,7 @@ class AuthController extends Controller
             'password'      => Hash::make($validated['password']),
             'username'      => $username,
             'user_type'     => 'normal',
+            'is_active'     => true,
             'referral_code' => $referralCode,
             'referred_by'   => session('ref_code'), // optional referral tracking
         ]);

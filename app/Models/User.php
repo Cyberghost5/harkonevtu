@@ -41,6 +41,22 @@ class User extends Authenticatable implements MustVerifyEmail
                 $user->referral_code = $refCode;
             }
         });
+
+        static::deleting(function (User $user) {
+            if (!$user->isForceDeleting()) {
+                $user->forceFill([
+                    'is_active'        => false,
+                    'remember_token'   => null,
+                    'fcm_device_token' => null,
+                ])->saveQuietly();
+            }
+
+            $user->tokens()->delete();
+
+            if (\Illuminate\Support\Facades\Schema::hasTable('sessions')) {
+                \Illuminate\Support\Facades\DB::table('sessions')->where('user_id', $user->id)->delete();
+            }
+        });
     }
 
     // ─── Relationships ────────────────────────────────────────────────────────

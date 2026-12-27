@@ -351,13 +351,12 @@ class PayscribePaymentService
             ?? $request->header('x-signature') 
             ?? $request->header('payscribe-signature');
 
-        // Secret key candidates: try Webhook Secret first (ps_...), then all configured keys
-        $candidates = array_filter(array_unique([
+        // Secret key candidates: ONLY accept secret / webhook keys, never raw pk_ public keys
+        $candidates = array_values(array_filter(array_unique([
             self::getWebhookSecret(),
             self::getSecretKey(),
-            self::getPublicKey(),
             config('services.payscribe.webhook_secret'),
-        ]));
+        ]), fn ($k) => is_string($k) && trim($k) !== '' && !str_starts_with(trim($k), 'pk_')));
 
         if (empty($candidates)) {
             return false;

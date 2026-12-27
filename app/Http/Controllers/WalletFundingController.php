@@ -568,12 +568,13 @@ class WalletFundingController extends Controller implements HasMiddleware
 
         $intent = Cache::get('funding_intent_' . $request->reference);
 
-        if (!$intent || $intent['user_id'] !== auth()->id()) {
+        if (!$intent || $intent['user_id'] !== auth()->id() || ($intent['gateway'] ?? '') !== 'paystack') {
             return response()->json(['success' => false, 'message' => 'Invalid or expired payment reference.'], 404);
         }
 
+        $secretKey = config('services.paystack.secret_key') ?: AppSetting::get('paystack_secret_key');
         $startTime = hrtime(true);
-        $response = Http::withToken(config('services.paystack.secret_key'))
+        $response = Http::withToken($secretKey)
             ->timeout(15)
             ->get("https://api.paystack.co/transaction/verify/{$request->reference}");
         $durationMs = (int) round((hrtime(true) - $startTime) / 1e6);
@@ -600,8 +601,8 @@ class WalletFundingController extends Controller implements HasMiddleware
 
         $data = $response->json('data');
 
-        if (($data['status'] ?? '') !== 'success' || ($data['currency'] ?? '') !== 'NGN') {
-            return response()->json(['success' => false, 'message' => 'Payment was not completed or currency mismatch.'], 422);
+        if (($data['status'] ?? '') !== 'success' || strtoupper((string) ($data['currency'] ?? '')) !== 'NGN' || ($data['reference'] ?? '') !== $request->reference) {
+            return response()->json(['success' => false, 'message' => 'Payment was not completed, reference mismatch, or currency mismatch.'], 422);
         }
 
         $paidNaira = ($data['amount'] ?? 0) / 100;
@@ -621,12 +622,13 @@ class WalletFundingController extends Controller implements HasMiddleware
 
         $intent = Cache::get('funding_intent_' . $request->reference);
 
-        if (!$intent || $intent['user_id'] !== auth()->id()) {
+        if (!$intent || $intent['user_id'] !== auth()->id() || ($intent['gateway'] ?? '') !== 'flutterwave') {
             return response()->json(['success' => false, 'message' => 'Invalid or expired payment reference.'], 404);
         }
 
+        $flwSecret = config('services.flutterwave.secret_key') ?: AppSetting::get('flutterwave_secret_key');
         $startTime = hrtime(true);
-        $response = Http::withToken(config('services.flutterwave.secret_key'))
+        $response = Http::withToken($flwSecret)
             ->timeout(15)
             ->get("https://api.flutterwave.com/v3/transactions/{$request->transaction_id}/verify");
         $durationMs = (int) round((hrtime(true) - $startTime) / 1e6);
@@ -657,8 +659,8 @@ class WalletFundingController extends Controller implements HasMiddleware
             return response()->json(['success' => false, 'message' => 'Payment was not completed.'], 422);
         }
 
-        if ((float) ($data['amount'] ?? 0) < $intent['total'] || ($data['currency'] ?? '') !== 'NGN') {
-            return response()->json(['success' => false, 'message' => 'Amount or currency mismatch. Contact support.'], 422);
+        if ((float) ($data['amount'] ?? 0) < $intent['total'] || strtoupper((string) ($data['currency'] ?? '')) !== 'NGN' || ($data['tx_ref'] ?? '') !== $request->reference) {
+            return response()->json(['success' => false, 'message' => 'Amount, reference, or currency mismatch. Contact support.'], 422);
         }
 
         return $this->creditAndRespond($request->reference, $intent);
@@ -670,7 +672,7 @@ class WalletFundingController extends Controller implements HasMiddleware
 
         $intent = Cache::get('funding_intent_' . $request->reference);
 
-        if (!$intent || $intent['user_id'] !== auth()->id()) {
+        if (!$intent || $intent['user_id'] !== auth()->id() || ($intent['gateway'] ?? '') !== 'monnify') {
             return response()->json(['success' => false, 'message' => 'Invalid or expired payment reference.'], 404);
         }
 
@@ -692,7 +694,12 @@ class WalletFundingController extends Controller implements HasMiddleware
 
             $body = $response->json() ?? [];
             $paymentStatus = strtoupper($body['responseBody']['paymentStatus'] ?? $body['responseBody']['paymentResult'] ?? '');
-            $success = $response->successful() && ($paymentStatus === 'PAID' || $paymentStatus === 'SUCCESSFUL');
+            $currency      = strtoupper((string) ($body['responseBody']['currencyCode'] ?? 'NGN'));
+            $amountPaid    = (float) ($body['responseBody']['amountPaid'] ?? 0);
+            $success = $response->successful()
+                && ($paymentStatus === 'PAID' || $paymentStatus === 'SUCCESSFUL')
+                && $currency === 'NGN'
+                && $amountPaid >= (float) $intent['total'];
 
             \App\Models\ApiLog::record([
                 'user_id'          => auth()->id(),
@@ -758,7 +765,7 @@ class WalletFundingController extends Controller implements HasMiddleware
 
         $intent = Cache::get('funding_intent_' . $reference);
 
-        if (!$intent || $intent['user_id'] !== auth()->id()) {
+        if (!$intent || $intent['user_id'] !== auth()->id() || ($intent['gateway'] ?? '') !== 'payscribe') {
             if ($isJson) {
                 return response()->json(['success' => false, 'message' => 'Invalid or expired payment reference.'], 404);
             }
@@ -817,16 +824,23 @@ class WalletFundingController extends Controller implements HasMiddleware
 
     /**
      * Core credit logic - shared by AJAX verify, redirect callback, and webhooks.
+     * Uses pessimistic wallet row lock + locked reference check inside DB::transaction.
      * Returns the new wallet balance, or throws \RuntimeException('already_processed').
      */
-    private function performCredit(string $reference, array $intent): float
+    private function performCredit(string $reference, array $intent, array $altReferences = []): float
     {
-        DB::transaction(function () use ($reference, $intent) {
-            if (WalletTransaction::where('reference', $reference)->exists()) {
+        $refsToCheck = array_values(array_unique(array_filter(array_merge([$reference], $altReferences))));
+
+        DB::transaction(function () use ($reference, $intent, $refsToCheck) {
+            $wallet = Wallet::where('user_id', $intent['user_id'])->lockForUpdate()->first();
+            if (!$wallet) {
+                throw new \RuntimeException('wallet_not_found');
+            }
+
+            if (WalletTransaction::whereIn('reference', $refsToCheck)->lockForUpdate()->exists()) {
                 throw new \RuntimeException('already_processed');
             }
 
-            $wallet = Wallet::where('user_id', $intent['user_id'])->lockForUpdate()->first();
             $before = (float) $wallet->balance;
 
             WalletTransaction::create([
@@ -851,7 +865,9 @@ class WalletFundingController extends Controller implements HasMiddleware
             $wallet->increment('total_funded', $intent['amount']);
         });
 
-        Cache::forget('funding_intent_' . $reference);
+        foreach ($refsToCheck as $refKey) {
+            Cache::forget('funding_intent_' . $refKey);
+        }
 
         // OneSignal push notification to user
         try {
@@ -914,12 +930,13 @@ class WalletFundingController extends Controller implements HasMiddleware
 
         $intent = Cache::get('funding_intent_' . $txRef);
 
-        if (!$intent || $intent['user_id'] !== auth()->id()) {
+        if (!$intent || $intent['user_id'] !== auth()->id() || ($intent['gateway'] ?? '') !== 'flutterwave') {
             return redirect()->route('wallet.fund.gateway')
                 ->with('error', 'Invalid or expired payment reference.');
         }
 
-        $response = Http::withToken(config('services.flutterwave.secret_key'))
+        $flwSecret = config('services.flutterwave.secret_key') ?: AppSetting::get('flutterwave_secret_key');
+        $response = Http::withToken($flwSecret)
             ->timeout(15)
             ->get("https://api.flutterwave.com/v3/transactions/{$transactionId}/verify");
 
@@ -935,9 +952,9 @@ class WalletFundingController extends Controller implements HasMiddleware
                 ->with('error', 'Payment was not completed.');
         }
 
-        if ((float) ($data['amount'] ?? 0) < $intent['total'] || ($data['currency'] ?? '') !== 'NGN') {
+        if ((float) ($data['amount'] ?? 0) < $intent['total'] || strtoupper((string) ($data['currency'] ?? '')) !== 'NGN' || ($data['tx_ref'] ?? '') !== $txRef) {
             return redirect()->route('wallet.fund.gateway')
-                ->with('error', 'Amount or currency mismatch. Contact support.');
+                ->with('error', 'Amount, reference, or currency mismatch. Contact support.');
         }
 
         $formatted = '₦' . number_format((float) $intent['amount'], 2);
@@ -955,24 +972,122 @@ class WalletFundingController extends Controller implements HasMiddleware
     // ─── Webhooks ─────────────────────────────────────────────────────────────
 
     /**
+     * Fail closed if the gateway is disabled in admin settings.
+     */
+    private function ensureGatewayWebhookEnabled(
+        string $provider,
+        string $reference,
+        array $payload,
+        ?int $userId,
+        string $endpoint
+    ): ?\Illuminate\Http\Response {
+        if (AppSetting::get("{$provider}_status", '1') === '1') {
+            return null;
+        }
+
+        ApiLog::record([
+            'user_id'     => $userId,
+            'service'     => 'webhook',
+            'provider'    => $provider,
+            'reference'   => $reference,
+            'endpoint'    => $endpoint,
+            'method'      => 'POST',
+            'payload'     => $payload,
+            'response'    => ['status' => ucfirst($provider) . ' gateway is disabled'],
+            'http_status' => 403,
+            'duration_ms' => 0,
+            'success'     => false,
+        ]);
+
+        return response('Gateway disabled.', 403);
+    }
+
+    /**
+     * Reject cross-gateway references (e.g. a Payscribe PSC... ref submitted to /webhook/flutterwave).
+     */
+    private function hasGatewayMismatch(string $routeProvider, string $reference, ?array $intent): bool
+    {
+        if ($intent && ($intent['gateway'] ?? '') !== $routeProvider) {
+            Log::critical('Cross-gateway webhook spoofing blocked (intent mismatch)', [
+                'route_provider'  => $routeProvider,
+                'intent_gateway'  => $intent['gateway'] ?? null,
+                'reference'       => $reference,
+            ]);
+            return true;
+        }
+
+        $prefixMap = [
+            'FLW' => 'flutterwave',
+            'MNY' => 'monnify',
+            'PSC' => 'payscribe',
+            'PST' => 'paystack',
+        ];
+        $upperRef = strtoupper($reference);
+        foreach ($prefixMap as $prefix => $expectedGateway) {
+            if (str_starts_with($upperRef, $prefix) && $expectedGateway !== $routeProvider) {
+                Log::critical('Cross-gateway webhook spoofing blocked (prefix mismatch)', [
+                    'route_provider'   => $routeProvider,
+                    'expected_gateway' => $expectedGateway,
+                    'reference'        => $reference,
+                ]);
+                return true;
+            }
+        }
+
+        $existingPending = WalletTransaction::where('reference', $reference)->first();
+        $existingGateway = $existingPending?->metadata['gateway'] ?? null;
+        if ($existingPending && is_string($existingGateway) && $existingGateway !== '' && !str_starts_with($existingGateway, $routeProvider)) {
+            Log::critical('Cross-gateway webhook spoofing blocked (transaction gateway mismatch)', [
+                'route_provider'   => $routeProvider,
+                'existing_gateway' => $existingGateway,
+                'reference'        => $reference,
+            ]);
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Calculate credit amount and fee split from verified gateway total paid.
+     */
+    private function computeGatewayCreditSplit(float $totalPaid): array
+    {
+        $chargeConfig = self::calculateFundingCharge($totalPaid, 'gateway');
+        if ($chargeConfig['type'] === 'percentage' && $chargeConfig['value'] > 0) {
+            $amount = round($totalPaid / (1 + ($chargeConfig['value'] / 100)), 2);
+            $charge = round($totalPaid - $amount, 2);
+        } else {
+            $charge = min($totalPaid, $chargeConfig['charge']);
+            $amount = max(0.0, $totalPaid - $charge);
+        }
+
+        return ['amount' => $amount, 'charge' => $charge];
+    }
+
+    /**
      * Paystack webhook - backup for browser-close edge cases.
      */
     public function paystackWebhook(Request $request): \Illuminate\Http\Response
     {
-        $signature = $request->header('x-paystack-signature');
+        $signature  = $request->header('x-paystack-signature');
         $payloadRaw = $request->getContent();
         $payload    = $request->all();
 
         $data       = $request->json('data') ?? [];
         $event      = $request->json('event') ?? '';
-        $reference  = $data['reference'] ?? ('PAYSTACK_' . time());
+        $reference  = (string) ($data['reference'] ?? ('PAYSTACK_' . time()));
         $email      = $data['customer']['email'] ?? null;
         $user       = $email ? \App\Models\User::where('email', $email)->first() : null;
 
-        $isValid = hash_equals(
-            hash_hmac('sha512', $payloadRaw, config('services.paystack.secret_key')),
-            (string) $signature
-        );
+        if ($disabledResp = $this->ensureGatewayWebhookEnabled('paystack', $reference, $payload, $user?->id, route('webhook.paystack'))) {
+            return $disabledResp;
+        }
+
+        $secretKey = config('services.paystack.secret_key') ?: AppSetting::get('paystack_secret_key');
+        $isValid   = !empty($secretKey)
+            && !empty($signature)
+            && hash_equals(hash_hmac('sha512', $payloadRaw, (string) $secretKey), (string) $signature);
 
         ApiLog::record([
             'user_id'     => $user?->id,
@@ -989,106 +1104,109 @@ class WalletFundingController extends Controller implements HasMiddleware
         ]);
 
         if (!$isValid) {
-            abort(401);
+            abort(401, 'Invalid Paystack signature.');
         }
 
         if ($event === 'charge.success') {
-            if (!$reference) return response('ok');
+            $reference = (string) ($data['reference'] ?? '');
+            if ($reference === '') {
+                return response('ok');
+            }
 
-            // Already processed
             if (WalletTransaction::where('reference', $reference)->exists()) {
                 return response('ok');
             }
 
-            $channel = $data['channel'] ?? '';
+            $intent = Cache::get('funding_intent_' . $reference);
+            if ($this->hasGatewayMismatch('paystack', $reference, $intent)) {
+                return response('Invalid gateway for reference.', 422);
+            }
+
+            // Always verify transaction directly with Paystack API
+            $startTime = hrtime(true);
+            $response  = Http::withToken((string) $secretKey)
+                ->timeout(15)
+                ->get("https://api.paystack.co/transaction/verify/{$reference}");
+            $durationMs = (int) round((hrtime(true) - $startTime) / 1e6);
+
+            $vData   = $response->json('data');
+            $success = $response->successful()
+                && $response->json('status') === true
+                && is_array($vData)
+                && strtolower((string) ($vData['status'] ?? '')) === 'success'
+                && strtoupper((string) ($vData['currency'] ?? '')) === 'NGN'
+                && ($vData['reference'] ?? '') === $reference;
+
+            ApiLog::record([
+                'user_id'     => $user?->id,
+                'service'     => 'webhook_verify',
+                'provider'    => 'paystack',
+                'reference'   => $reference,
+                'endpoint'    => "https://api.paystack.co/transaction/verify/{$reference}",
+                'method'      => 'GET',
+                'payload'     => ['reference' => $reference],
+                'response'    => $response->json() ?? ['raw' => $response->body()],
+                'http_status' => $response->status(),
+                'duration_ms' => $durationMs,
+                'success'     => $success,
+            ]);
+
+            if (!$success) {
+                return response('ok');
+            }
+
+            $verifiedNaira = ((float) ($vData['amount'] ?? 0)) / 100;
+            if ($verifiedNaira <= 0) {
+                return response('ok');
+            }
+
+            $channel = $vData['channel'] ?? ($data['channel'] ?? '');
 
             if ($channel === 'dedicated_nuban') {
-                // DVA payment - find virtual account by receiving account number
-                $accountNumber = $data['authorization']['receiver_bank_account_number'] ?? null;
+                $accountNumber = $vData['authorization']['receiver_bank_account_number']
+                    ?? ($data['authorization']['receiver_bank_account_number'] ?? null);
                 if ($accountNumber) {
-                    $va = VirtualAccount::where('account_number', $accountNumber)->first();
+                    $va = VirtualAccount::where('account_number', $accountNumber)
+                        ->where('provider', 'paystack')
+                        ->first();
                     if ($va) {
-                        $amountNaira  = ($data['amount'] ?? 0) / 100; // Paystack uses kobo
-                        $chargeConfig = self::calculateFundingCharge($amountNaira, 'dva');
+                        $chargeConfig = self::calculateFundingCharge($verifiedNaira, 'dva');
                         $charge       = $chargeConfig['charge'];
-                        $creditAmount = max(0.0, $amountNaira - $charge);
+                        $creditAmount = max(0.0, $verifiedNaira - $charge);
 
-                        $dvaIntent   = [
+                        $dvaIntent = [
                             'user_id' => $va->user_id,
                             'amount'  => $creditAmount,
                             'charge'  => $charge,
-                            'total'   => $amountNaira,
+                            'total'   => $verifiedNaira,
                             'gateway' => 'paystack_dva',
                         ];
                         try { $this->performCredit($reference, $dvaIntent); } catch (\RuntimeException) {}
                     }
                 }
-            } else {
-                // Regular card / gateway payment
-                $intent = Cache::get('funding_intent_' . $reference);
-                if ($intent) {
-                    $paidNaira = ($data['amount'] ?? 0) / 100;
-                    if ($paidNaira >= $intent['total'] && ($data['currency'] ?? '') === 'NGN') {
-                        try { $this->performCredit($reference, $intent); } catch (\RuntimeException $e) {}
-                    } else {
-                        Log::critical('Paystack webhook amount mismatch', [
-                            'reference' => $reference,
-                            'intent_total' => $intent['total'],
-                            'actual_paid' => $paidNaira,
-                            'currency' => $data['currency'] ?? '',
-                            'payload' => $data
-                        ]);
-                    }
+            } elseif ($intent) {
+                if ($verifiedNaira >= (float) $intent['total']) {
+                    try { $this->performCredit($reference, $intent); } catch (\RuntimeException) {}
                 } else {
-                    // Fallback verification check directly from Paystack API
-                    $startTime = hrtime(true);
-                    $response = Http::withToken(config('services.paystack.secret_key'))
-                        ->timeout(15)
-                        ->get("https://api.paystack.co/transaction/verify/{$reference}");
-                    $durationMs = (int) round((hrtime(true) - $startTime) / 1e6);
-
-                    $success = $response->successful() && $response->json('status') === true;
-
-                    \App\Models\ApiLog::record([
-                        'user_id' => $user ? $user->id : null,
-                        'service' => 'funding_fallback',
-                        'provider' => 'paystack',
-                        'reference' => $reference,
-                        'endpoint' => "https://api.paystack.co/transaction/verify/{$reference}",
-                        'method' => 'GET',
-                        'payload' => ['reference' => $reference],
-                        'response' => $response->json() ?? ['raw' => $response->body()],
-                        'http_status' => $response->status(),
-                        'duration_ms' => $durationMs,
-                        'success' => $success
+                    Log::critical('Paystack verified amount mismatch', [
+                        'reference'    => $reference,
+                        'intent_total' => $intent['total'],
+                        'actual_paid'  => $verifiedNaira,
                     ]);
-
-                    if ($response->successful() && $response->json('status') === true) {
-                        $vData = $response->json('data');
-                        if (($vData['status'] ?? '') === 'success' && ($vData['currency'] ?? '') === 'NGN') {
-                            $email = $vData['customer']['email'] ?? null;
-                            $user = \App\Models\User::where('email', $email)->first();
-                            if ($user) {
-                                $totalPaid    = ($vData['amount'] ?? 0) / 100;
-                                $chargeConfig = self::calculateFundingCharge($totalPaid, 'gateway');
-                                if ($chargeConfig['type'] === 'percentage' && $chargeConfig['value'] > 0) {
-                                    $amount = round($totalPaid / (1 + ($chargeConfig['value'] / 100)), 2);
-                                    $charge = round($totalPaid - $amount, 2);
-                                } else {
-                                    $charge = min($totalPaid, $chargeConfig['charge']);
-                                    $amount = max(0.0, $totalPaid - $charge);
-                                }
-                                $intent = [
-                                    'user_id' => $user->id,
-                                    'amount'  => $amount,
-                                    'charge'  => $charge,
-                                    'total'   => $totalPaid,
-                                    'gateway' => 'paystack',
-                                ];
-                                try { $this->performCredit($reference, $intent); } catch (\RuntimeException $e) {}
-                            }
-                        }
-                    }
+                }
+            } else {
+                $verifiedEmail = $vData['customer']['email'] ?? $email;
+                $matchedUser   = $verifiedEmail ? \App\Models\User::where('email', $verifiedEmail)->first() : $user;
+                if ($matchedUser) {
+                    $split = $this->computeGatewayCreditSplit($verifiedNaira);
+                    $fallbackIntent = [
+                        'user_id' => $matchedUser->id,
+                        'amount'  => $split['amount'],
+                        'charge'  => $split['charge'],
+                        'total'   => $verifiedNaira,
+                        'gateway' => 'paystack',
+                    ];
+                    try { $this->performCredit($reference, $fallbackIntent); } catch (\RuntimeException) {}
                 }
             }
         }
@@ -1101,14 +1219,22 @@ class WalletFundingController extends Controller implements HasMiddleware
      */
     public function flutterwaveWebhook(Request $request): \Illuminate\Http\Response
     {
-        $hash     = $request->header('verif-hash');
-        $payload  = $request->all();
-        $data     = $request->json('data') ?? [];
-
-        $isValid   = ($hash === config('services.flutterwave.hash'));
-        $reference = $data['tx_ref'] ?? $data['flw_ref'] ?? ('FLW_' . time());
+        $hash      = $request->header('verif-hash');
+        $payload   = $request->all();
+        $data      = $request->json('data') ?? [];
+        $event     = (string) ($request->json('event') ?? ($payload['event'] ?? ''));
+        $reference = (string) ($data['tx_ref'] ?? $data['flw_ref'] ?? ('FLW_' . time()));
         $email     = $data['customer']['email'] ?? null;
         $user      = $email ? \App\Models\User::where('email', $email)->first() : null;
+
+        if ($disabledResp = $this->ensureGatewayWebhookEnabled('flutterwave', $reference, $payload, $user?->id, route('webhook.flutterwave'))) {
+            return $disabledResp;
+        }
+
+        $expectedHash = config('services.flutterwave.hash') ?: AppSetting::get('flutterwave_hash');
+        $isValid      = !empty($expectedHash)
+            && !empty($hash)
+            && hash_equals((string) $expectedHash, (string) $hash);
 
         ApiLog::record([
             'user_id'     => $user?->id,
@@ -1118,117 +1244,143 @@ class WalletFundingController extends Controller implements HasMiddleware
             'endpoint'    => route('webhook.flutterwave'),
             'method'      => 'POST',
             'payload'     => $payload,
-            'response'    => ['status' => $isValid ? 'Flutterwave webhook received and verified' : 'Invalid verif-hash'],
+            'response'    => ['status' => $isValid ? 'Flutterwave webhook received and verified' : 'Invalid verif-hash', 'event' => $event],
             'http_status' => $isValid ? 200 : 401,
             'duration_ms' => 0,
             'success'     => $isValid,
         ]);
 
         if (!$isValid) {
-            abort(401);
+            abort(401, 'Invalid Flutterwave signature.');
         }
 
-        if (($data['status'] ?? '') === 'successful') {
-            // Check for DVA payment first (has virtual_account_number field)
+        $eventAllowed = ($event === '' || $event === 'charge.completed');
+        if ($eventAllowed && strtolower((string) ($data['status'] ?? '')) === 'successful') {
+            $transactionId = $data['id'] ?? null;
+            $flwSecret     = config('services.flutterwave.secret_key') ?: AppSetting::get('flutterwave_secret_key');
+
+            if (empty($transactionId) || empty($flwSecret)) {
+                Log::warning('Flutterwave webhook missing transaction ID or secret key', [
+                    'reference'      => $reference,
+                    'has_tx_id'      => !empty($transactionId),
+                    'has_secret_key' => !empty($flwSecret),
+                ]);
+                return response('ok');
+            }
+
             $dvaAccountNumber = $data['virtual_account_number'] ?? null;
 
-            if ($dvaAccountNumber) {
-                $reference = $data['flw_ref'] ?? ($data['id'] ? 'FLW_DVA_' . $data['id'] : null);
-                if ($reference && !WalletTransaction::where('reference', $reference)->exists()) {
-                    $va = VirtualAccount::where('account_number', $dvaAccountNumber)->first();
-                    if ($va) {
-                        $rawAmount    = (float) ($data['amount'] ?? 0);
-                        $chargeConfig = self::calculateFundingCharge($rawAmount, 'dva');
-                        $charge       = $chargeConfig['charge'];
-                        $creditAmount = max(0.0, $rawAmount - $charge);
-
-                        $dvaIntent = [
-                            'user_id' => $va->user_id,
-                            'amount'  => $creditAmount,
-                            'charge'  => $charge,
-                            'total'   => $rawAmount,
-                            'gateway' => 'flutterwave_dva',
-                        ];
-                        try { $this->performCredit($reference, $dvaIntent); } catch (\RuntimeException) {}
-                    }
-                }
-            } else {
-                // Regular card / gateway payment
-                $reference = $data['tx_ref'] ?? null;
-                if (!$reference) return response('ok');
-
-                if (WalletTransaction::where('reference', $reference)->exists()) {
+            if (!$dvaAccountNumber) {
+                $txRef = (string) ($data['tx_ref'] ?? '');
+                if ($txRef === '') {
                     return response('ok');
                 }
+                if (WalletTransaction::where('reference', $txRef)->exists()) {
+                    return response('ok');
+                }
+                $intent = Cache::get('funding_intent_' . $txRef);
+                if ($this->hasGatewayMismatch('flutterwave', $txRef, $intent)) {
+                    return response('Invalid gateway for reference.', 422);
+                }
+            } else {
+                $txRef  = '';
+                $intent = null;
+            }
 
-                $intent = Cache::get('funding_intent_' . $reference);
+            // Always verify transaction directly against Flutterwave API
+            $startTime = hrtime(true);
+            $response  = Http::withToken((string) $flwSecret)
+                ->timeout(15)
+                ->get("https://api.flutterwave.com/v3/transactions/{$transactionId}/verify");
+            $durationMs = (int) round((hrtime(true) - $startTime) / 1e6);
+
+            $vData   = $response->json('data');
+            $success = $response->successful()
+                && ($response->json('status') === 'success')
+                && is_array($vData)
+                && strtolower((string) ($vData['status'] ?? '')) === 'successful'
+                && strtoupper((string) ($vData['currency'] ?? '')) === 'NGN';
+
+            ApiLog::record([
+                'user_id'     => $user?->id,
+                'service'     => 'webhook_verify',
+                'provider'    => 'flutterwave',
+                'reference'   => $txRef ?: $reference,
+                'endpoint'    => "https://api.flutterwave.com/v3/transactions/{$transactionId}/verify",
+                'method'      => 'GET',
+                'payload'     => ['transaction_id' => $transactionId, 'tx_ref' => $txRef],
+                'response'    => $response->json() ?? ['raw' => $response->body()],
+                'http_status' => $response->status(),
+                'duration_ms' => $durationMs,
+                'success'     => $success,
+            ]);
+
+            if (!$success) {
+                return response('ok');
+            }
+
+            $verifiedAmount = (float) ($vData['amount'] ?? 0);
+            if ($verifiedAmount <= 0) {
+                return response('ok');
+            }
+
+            if ($dvaAccountNumber) {
+                $creditRef = (string) ($vData['flw_ref'] ?? $data['flw_ref'] ?? ('FLW_DVA_' . $transactionId));
+                $altRefs   = array_values(array_unique(array_filter([$data['flw_ref'] ?? null, $vData['tx_ref'] ?? null, 'FLW_DVA_' . $transactionId])));
+                $va        = VirtualAccount::where('account_number', $dvaAccountNumber)
+                    ->where('provider', 'flutterwave')
+                    ->first();
+
+                if ($va) {
+                    $chargeConfig = self::calculateFundingCharge($verifiedAmount, 'dva');
+                    $charge       = $chargeConfig['charge'];
+                    $creditAmount = max(0.0, $verifiedAmount - $charge);
+
+                    $dvaIntent = [
+                        'user_id' => $va->user_id,
+                        'amount'  => $creditAmount,
+                        'charge'  => $charge,
+                        'total'   => $verifiedAmount,
+                        'gateway' => 'flutterwave_dva',
+                    ];
+                    try { $this->performCredit($creditRef, $dvaIntent, $altRefs); } catch (\RuntimeException) {}
+                }
+            } else {
+                // Enforce exact tx_ref match with Flutterwave's verified transaction
+                if (($vData['tx_ref'] ?? '') !== $txRef) {
+                    Log::critical('Flutterwave verified tx_ref mismatch', [
+                        'webhook_tx_ref'  => $txRef,
+                        'verified_tx_ref' => $vData['tx_ref'] ?? null,
+                        'transaction_id'  => $transactionId,
+                    ]);
+                    return response('Reference mismatch.', 422);
+                }
+
+                $altRefs = array_values(array_filter([$vData['flw_ref'] ?? null]));
+
                 if ($intent) {
-                    $paidNaira = (float) ($data['amount'] ?? 0);
-                    if ($paidNaira >= $intent['total'] && ($data['currency'] ?? '') === 'NGN') {
-                        try { $this->performCredit($reference, $intent); } catch (\RuntimeException $e) {}
+                    if ($verifiedAmount >= (float) $intent['total']) {
+                        try { $this->performCredit($txRef, $intent, $altRefs); } catch (\RuntimeException) {}
                     } else {
-                        Log::critical('Flutterwave webhook amount mismatch', [
-                            'reference' => $reference,
+                        Log::critical('Flutterwave verified amount mismatch', [
+                            'reference'    => $txRef,
                             'intent_total' => $intent['total'],
-                            'actual_paid' => $paidNaira,
-                            'currency' => $data['currency'] ?? '',
-                            'payload' => $data
+                            'actual_paid'  => $verifiedAmount,
                         ]);
                     }
                 } else {
-                    // Fallback verification check directly from Flutterwave API
-                    $transactionId = $data['id'] ?? null;
-                    if ($transactionId) {
-                        $startTime = hrtime(true);
-                        $response = Http::withToken(config('services.flutterwave.secret_key'))
-                            ->timeout(15)
-                            ->get("https://api.flutterwave.com/v3/transactions/{$transactionId}/verify");
-                        $durationMs = (int) round((hrtime(true) - $startTime) / 1e6);
-
-                        $success = $response->successful() && $response->json('status') === 'success';
-
-                        \App\Models\ApiLog::record([
-                            'user_id' => $user ? $user->id : null,
-                            'service' => 'funding_fallback',
-                            'provider' => 'flutterwave',
-                            'reference' => $reference,
-                            'endpoint' => "https://api.flutterwave.com/v3/transactions/{$transactionId}/verify",
-                            'method' => 'GET',
-                            'payload' => ['transaction_id' => $transactionId],
-                            'response' => $response->json() ?? ['raw' => $response->body()],
-                            'http_status' => $response->status(),
-                            'duration_ms' => $durationMs,
-                            'success' => $success
-                        ]);
-
-                        if ($response->successful() && $response->json('status') === 'success') {
-                            $vData = $response->json('data');
-                            if (($vData['status'] ?? '') === 'successful' && ($vData['currency'] ?? '') === 'NGN') {
-                                $email = $vData['customer']['email'] ?? null;
-                                $user = \App\Models\User::where('email', $email)->first();
-                                if ($user) {
-                                    $totalPaid = (float) ($vData['amount'] ?? 0);
-                                    $chargeConfig = self::calculateFundingCharge($totalPaid, 'gateway');
-                                    $chargeType  = $chargeConfig['type'];
-                                    $chargeValue = $chargeConfig['value'];
-                                    if ($chargeType === 'percentage' && $chargeValue > 0) {
-                                        $amount = round($totalPaid / (1 + ($chargeValue / 100)), 2);
-                                        $charge = round($totalPaid - $amount, 2);
-                                    } else {
-                                        $charge = min($totalPaid, $chargeConfig['charge']);
-                                        $amount = max(0.0, $totalPaid - $charge);
-                                    }
-                                    $intent = [
-                                        'user_id' => $user->id,
-                                        'amount'  => $amount,
-                                        'charge'  => $charge,
-                                        'total'   => $totalPaid,
-                                        'gateway' => 'flutterwave',
-                                    ];
-                                    try { $this->performCredit($reference, $intent); } catch (\RuntimeException $e) {}
-                                }
-                            }
-                        }
+                    $verifiedEmail = $vData['customer']['email'] ?? $email;
+                    $matchedUser   = $verifiedEmail ? \App\Models\User::where('email', $verifiedEmail)->first() : $user;
+                    if ($matchedUser) {
+                        $split = $this->computeGatewayCreditSplit($verifiedAmount);
+                        $fallbackIntent = [
+                            'user_id' => $matchedUser->id,
+                            'amount'  => $split['amount'],
+                            'charge'  => $split['charge'],
+                            'total'   => $verifiedAmount,
+                            'gateway' => 'flutterwave',
+                        ];
+                        try { $this->performCredit($txRef, $fallbackIntent, $altRefs); } catch (\RuntimeException) {}
                     }
                 }
             }
@@ -1245,18 +1397,21 @@ class WalletFundingController extends Controller implements HasMiddleware
         $signature  = $request->header('monnify-signature');
         $payloadRaw = $request->getContent();
         $payload    = $request->all();
-        $secretKey  = AppSetting::get('monnify_secret_key');
-
-        $isValid = ($secretKey && hash_equals(
-            hash_hmac('sha512', $payloadRaw, $secretKey),
-            (string) $signature
-        ));
 
         $eventType = $request->json('eventType') ?? '';
         $eventData = $request->json('eventData') ?? [];
-        $reference = $eventData['transactionReference'] ?? $eventData['paymentReference'] ?? ('MONNIFY_' . time());
+        $reference = (string) ($eventData['transactionReference'] ?? $eventData['paymentReference'] ?? ('MONNIFY_' . time()));
         $email     = $eventData['customer']['email'] ?? null;
         $user      = $email ? \App\Models\User::where('email', $email)->first() : null;
+
+        if ($disabledResp = $this->ensureGatewayWebhookEnabled('monnify', $reference, $payload, $user?->id, route('webhook.monnify'))) {
+            return $disabledResp;
+        }
+
+        $secretKey = AppSetting::get('monnify_secret_key') ?: config('services.monnify.secret_key');
+        $isValid   = !empty($secretKey)
+            && !empty($signature)
+            && hash_equals(hash_hmac('sha512', $payloadRaw, (string) $secretKey), (string) $signature);
 
         ApiLog::record([
             'user_id'     => $user?->id,
@@ -1273,20 +1428,52 @@ class WalletFundingController extends Controller implements HasMiddleware
         ]);
 
         if (!$isValid) {
-            abort(401);
+            abort(401, 'Invalid Monnify signature.');
         }
 
         if ($eventType === 'SUCCESSFUL_TRANSACTION') {
-            $reference = $eventData['transactionReference'] ?? null;
-            if (!$reference) return response('ok');
-
-            // Already processed
-            if (WalletTransaction::where('reference', $reference)->exists()) {
+            $txRef      = (string) ($eventData['transactionReference'] ?? '');
+            $paymentRef = (string) ($eventData['paymentReference'] ?? '');
+            if ($txRef === '' && $paymentRef === '') {
                 return response('ok');
             }
 
-            $destAccount = $eventData['destinationAccountInformation'] ?? null;
+            $destAccount   = $eventData['destinationAccountInformation'] ?? null;
             $accountNumber = $destAccount['accountNumber'] ?? null;
+            $creditRef     = $accountNumber ? ($txRef ?: $paymentRef) : ($paymentRef ?: $txRef);
+
+            if (WalletTransaction::where('reference', $creditRef)->exists()) {
+                return response('ok');
+            }
+
+            $intent = !$accountNumber && $paymentRef !== '' ? Cache::get('funding_intent_' . $paymentRef) : null;
+            if (!$accountNumber && $this->hasGatewayMismatch('monnify', $creditRef, $intent)) {
+                return response('Invalid gateway for reference.', 422);
+            }
+
+            // Always verify transaction directly with Monnify API
+            $verify = \App\Services\MonnifyService::verifyTransaction($txRef ?: null, $paymentRef ?: null);
+            if (!$verify['paid'] || strtoupper((string) ($verify['currency'] ?? '')) !== 'NGN' || (float) ($verify['amount'] ?? 0) <= 0) {
+                return response('ok');
+            }
+
+            if ($txRef !== '' && !empty($verify['transaction_reference']) && $verify['transaction_reference'] !== $txRef) {
+                Log::critical('Monnify verified transactionReference mismatch', [
+                    'webhook_ref'  => $txRef,
+                    'verified_ref' => $verify['transaction_reference'],
+                ]);
+                return response('Reference mismatch.', 422);
+            }
+            if ($paymentRef !== '' && !empty($verify['payment_reference']) && $verify['payment_reference'] !== $paymentRef) {
+                Log::critical('Monnify verified paymentReference mismatch', [
+                    'webhook_ref'  => $paymentRef,
+                    'verified_ref' => $verify['payment_reference'],
+                ]);
+                return response('Reference mismatch.', 422);
+            }
+
+            $verifiedAmount = (float) $verify['amount'];
+            $altRefs        = array_values(array_filter([$txRef, $paymentRef]));
 
             if ($accountNumber) {
                 $va = VirtualAccount::where('account_number', $accountNumber)
@@ -1294,34 +1481,49 @@ class WalletFundingController extends Controller implements HasMiddleware
                     ->first();
 
                 if ($va) {
-                    $amountPaid = (float) ($eventData['amountPaid'] ?? 0);
-                    $chargeConfig = self::calculateFundingCharge($amountPaid, 'dva');
+                    $chargeConfig = self::calculateFundingCharge($verifiedAmount, 'dva');
                     $charge       = $chargeConfig['charge'];
-                    $creditAmount = max(0.0, $amountPaid - $charge);
+                    $creditAmount = max(0.0, $verifiedAmount - $charge);
                     $dvaIntent = [
                         'user_id' => $va->user_id,
                         'amount'  => $creditAmount,
                         'charge'  => $charge,
-                        'total'   => $amountPaid,
+                        'total'   => $verifiedAmount,
                         'gateway' => 'monnify_dva',
                     ];
                     try {
-                        $this->performCredit($reference, $dvaIntent);
+                        $this->performCredit($creditRef, $dvaIntent, $altRefs);
                     } catch (\RuntimeException $e) {
                         Log::error('Monnify webhook processing failed', ['error' => $e->getMessage()]);
                     }
                 }
-            } else {
-                $paymentRef = $eventData['paymentReference'] ?? null;
-                if ($paymentRef) {
-                    $intent = Cache::get('funding_intent_' . $paymentRef);
-                    if ($intent) {
-                        try {
-                            $this->performCredit($paymentRef, $intent);
-                        } catch (\RuntimeException $e) {
-                            Log::error('Monnify online checkout webhook failed', ['error' => $e->getMessage()]);
-                        }
+            } elseif ($intent) {
+                if ($verifiedAmount >= (float) $intent['total']) {
+                    try {
+                        $this->performCredit($creditRef, $intent, $altRefs);
+                    } catch (\RuntimeException $e) {
+                        Log::error('Monnify online checkout webhook failed', ['error' => $e->getMessage()]);
                     }
+                } else {
+                    Log::critical('Monnify verified amount mismatch', [
+                        'reference'    => $creditRef,
+                        'intent_total' => $intent['total'],
+                        'actual_paid'  => $verifiedAmount,
+                    ]);
+                }
+            } else {
+                $verifiedEmail = $verify['customer_email'] ?? $email;
+                $matchedUser   = $verifiedEmail ? \App\Models\User::where('email', $verifiedEmail)->first() : $user;
+                if ($matchedUser) {
+                    $split = $this->computeGatewayCreditSplit($verifiedAmount);
+                    $fallbackIntent = [
+                        'user_id' => $matchedUser->id,
+                        'amount'  => $split['amount'],
+                        'charge'  => $split['charge'],
+                        'total'   => $verifiedAmount,
+                        'gateway' => 'monnify',
+                    ];
+                    try { $this->performCredit($creditRef, $fallbackIntent, $altRefs); } catch (\RuntimeException) {}
                 }
             }
         }
@@ -1334,21 +1536,17 @@ class WalletFundingController extends Controller implements HasMiddleware
      */
     public function payscribeWebhook(Request $request): \Illuminate\Http\Response
     {
-        $payloadRaw = $request->getContent();
-        $payload    = $request->all();
-
-        $isValid = \App\Services\PayscribePaymentService::validateWebhookSignature($request);
-
-        $data      = $request->json('data') ?? $payload;
-        $event     = strtolower((string) (
-            $payload['event_type'] 
-            ?? $data['event_type'] 
-            ?? $request->json('event_type') 
-            ?? $request->json('event') 
-            ?? $payload['event'] 
-            ?? $data['event'] 
-            ?? $request->header('x-payscribe-event') 
-            ?? $request->input('event') 
+        $payload = $request->all();
+        $data    = $request->json('data') ?? $payload;
+        $event   = strtolower((string) (
+            $payload['event_type']
+            ?? $data['event_type']
+            ?? $request->json('event_type')
+            ?? $request->json('event')
+            ?? $payload['event']
+            ?? $data['event']
+            ?? $request->header('x-payscribe-event')
+            ?? $request->input('event')
             ?? ''
         ));
 
@@ -1361,17 +1559,19 @@ class WalletFundingController extends Controller implements HasMiddleware
             $payload['ref'] ?? $data['ref'] ?? $data['reference'] ?? $payload['reference'] ?? ''
         );
 
-        if (empty($reference) && !empty($linkId) && Cache::has('payscribe_link_' . $linkId)) {
+        if ($reference === '' && $linkId !== '' && Cache::has('payscribe_link_' . $linkId)) {
             $reference = (string) Cache::get('payscribe_link_' . $linkId);
         }
 
-        if (empty($reference) && $user && Cache::has('user_latest_funding_ref_' . $user->id)) {
-            $reference = (string) Cache::get('user_latest_funding_ref_' . $user->id);
+        if ($reference === '') {
+            $reference = $transId !== '' ? $transId : ($linkId !== '' ? ('PSC_' . $linkId) : ('PSC_' . time()));
         }
 
-        if (empty($reference)) {
-            $reference = !empty($transId) ? $transId : (!empty($linkId) ? ('PSC_' . $linkId) : ('PSC_' . time()));
+        if ($disabledResp = $this->ensureGatewayWebhookEnabled('payscribe', $reference, $payload, $user?->id, route('webhook.payscribe'))) {
+            return $disabledResp;
         }
+
+        $isValid = \App\Services\PayscribePaymentService::validateWebhookSignature($request);
 
         ApiLog::record([
             'user_id'     => $user?->id,
@@ -1388,10 +1588,9 @@ class WalletFundingController extends Controller implements HasMiddleware
         ]);
 
         if (!$isValid) {
-            abort(401, 'Invalid signature.');
+            abort(401, 'Invalid PayScribe signature.');
         }
 
-        // Accept official Payscribe events: payment_link.paid, accounts.payments.status, etc.
         $statusStr = strtolower((string) ($payload['status'] ?? $data['status'] ?? ''));
         $isSuccessEvent = in_array($event, [
             'payment_link.paid',
@@ -1401,160 +1600,130 @@ class WalletFundingController extends Controller implements HasMiddleware
             'collection.completed',
             'payment.successful',
             'successful',
-            'success'
+            'success',
         ], true) || in_array($statusStr, ['success', 'successful', 'paid', 'completed'], true);
 
         if ($isSuccessEvent) {
             $accountType   = strtolower((string) ($payload['customer']['account_type'] ?? $data['customer']['account_type'] ?? ''));
-            $isPaymentLink = ($event === 'payment_link.paid') || !empty($linkId);
+            $isPaymentLink = ($event === 'payment_link.paid') || $linkId !== '';
 
-            // ── 1. Check for PayScribe DVA Payment (virtual account transfer) ──────
-            // Only process DVA if this is not a payment link and not a dynamic account
-            if (!$isPaymentLink && $accountType !== 'dynamic') {
-                $dvaAccountNumber = $payload['customer']['number'] 
-                    ?? $data['customer']['number'] 
-                    ?? $payload['account_number'] 
-                    ?? $data['account_number'] 
-                    ?? null;
+            $dvaAccountNumber = (!$isPaymentLink && $accountType !== 'dynamic')
+                ? ($payload['customer']['number']
+                    ?? $data['customer']['number']
+                    ?? $payload['account_number']
+                    ?? $data['account_number']
+                    ?? null)
+                : null;
 
-                if ($dvaAccountNumber) {
-                    $va = VirtualAccount::where('account_number', $dvaAccountNumber)
-                        ->where('provider', 'payscribe')
-                        ->first();
+            $dvaRef = $dvaAccountNumber
+                ? (string) ($transId !== ''
+                    ? $transId
+                    : ($payload['transaction']['session_id'] ?? $data['transaction']['session_id'] ?? $reference))
+                : '';
 
-                    if ($va) {
-                        $dvaRef = (string) (
-                            $payload['trans_id'] 
-                            ?? $data['trans_id'] 
-                            ?? ($payload['transaction']['session_id'] ?? null) 
-                            ?? ($data['transaction']['session_id'] ?? null) 
-                            ?? $reference
-                        );
+            $creditRef = $dvaAccountNumber ? $dvaRef : $reference;
+            if ($creditRef === '') {
+                return response('ok');
+            }
 
-                        if (WalletTransaction::where('reference', $dvaRef)->exists()) {
-                            return response('ok');
-                        }
+            if (WalletTransaction::where('reference', $creditRef)->exists() || ($transId !== '' && WalletTransaction::where('reference', $transId)->exists())) {
+                return response('ok');
+            }
 
-                        $paidAmount = (float) (
-                            $payload['amount'] 
-                            ?? $data['amount'] 
-                            ?? ($payload['transaction']['amount'] ?? null) 
-                            ?? ($data['transaction']['amount'] ?? null) 
-                            ?? 0
-                        );
+            $intent = !$dvaAccountNumber ? Cache::get('funding_intent_' . $reference) : null;
+            if (!$dvaAccountNumber && $this->hasGatewayMismatch('payscribe', $reference, $intent)) {
+                return response('Invalid gateway for reference.', 422);
+            }
 
-                        if ($paidAmount > 0) {
-                            $chargeConfig = self::calculateFundingCharge($paidAmount, 'dva');
-                            $charge       = $chargeConfig['charge'];
-                            $creditAmount = max(0.0, $paidAmount - $charge);
+            // Always verify transaction directly with PayScribe API
+            $lookup       = $transId !== '' ? $transId : $reference;
+            $verification = \App\Services\PayscribePaymentService::verifyTransaction($lookup, $transId ?: null);
+            if (!$verification['success'] || !$verification['paid']) {
+                return response('ok');
+            }
 
-                            $dvaIntent = [
-                                'user_id' => $va->user_id,
-                                'amount'  => $creditAmount,
-                                'charge'  => $charge,
-                                'total'   => $paidAmount,
-                                'gateway' => 'payscribe_dva',
-                            ];
+            $verifiedCurrency = strtoupper((string) ($verification['currency'] ?? 'NGN'));
+            $totalPaid        = (float) ($verification['amount'] ?? 0);
+            if ($verifiedCurrency !== 'NGN' || $totalPaid <= 0) {
+                return response('ok');
+            }
 
-                            try {
-                                $this->performCredit($dvaRef, $dvaIntent);
-                            } catch (\RuntimeException $e) {
-                                Log::info('PayScribe DVA webhook: transaction already processed', ['reference' => $dvaRef]);
-                            }
+            $vData          = is_array($verification['data'] ?? null) ? $verification['data'] : [];
+            $verifiedRef    = (string) ($vData['ref'] ?? $vData['reference'] ?? '');
+            $verifiedTransId = (string) ($vData['trans_id'] ?? '');
+            if ($verifiedRef !== '' && $reference !== '' && $verifiedRef !== $reference && $verifiedRef !== $transId) {
+                Log::critical('PayScribe verified reference mismatch', [
+                    'webhook_ref'  => $reference,
+                    'verified_ref' => $verifiedRef,
+                ]);
+                return response('Reference mismatch.', 422);
+            }
+            if ($verifiedTransId !== '' && $transId !== '' && $verifiedTransId !== $transId) {
+                Log::critical('PayScribe verified trans_id mismatch', [
+                    'webhook_trans_id'  => $transId,
+                    'verified_trans_id' => $verifiedTransId,
+                ]);
+                return response('Reference mismatch.', 422);
+            }
 
-                            return response('ok');
-                        }
+            $altRefs = array_values(array_filter([$reference, $transId, $verifiedRef, $verifiedTransId]));
+
+            if ($dvaAccountNumber) {
+                $va = VirtualAccount::where('account_number', $dvaAccountNumber)
+                    ->where('provider', 'payscribe')
+                    ->first();
+
+                if ($va) {
+                    $chargeConfig = self::calculateFundingCharge($totalPaid, 'dva');
+                    $charge       = $chargeConfig['charge'];
+                    $creditAmount = max(0.0, $totalPaid - $charge);
+
+                    $dvaIntent = [
+                        'user_id' => $va->user_id,
+                        'amount'  => $creditAmount,
+                        'charge'  => $charge,
+                        'total'   => $totalPaid,
+                        'gateway' => 'payscribe_dva',
+                    ];
+
+                    try {
+                        $this->performCredit($dvaRef, $dvaIntent, $altRefs);
+                    } catch (\RuntimeException) {
+                        Log::info('PayScribe DVA webhook: transaction already processed', ['reference' => $dvaRef]);
                     }
                 }
-            }
-
-            // ── 2. Payment Link / Online Checkout Payment ──────────────────────
-            if (empty($reference)) {
-                return response('ok');
-            }
-
-            // Idempotency: Skip if already processed and credited
-            if (WalletTransaction::where('reference', $reference)->exists() || (!empty($transId) && WalletTransaction::where('reference', $transId)->exists())) {
-                return response('ok');
-            }
-
-            $intent = Cache::get('funding_intent_' . $reference);
-
-            // If intent is not found in cache, match user by customer.email directly
-            if (!$intent && $user) {
-                $paidAmount   = (float) ($payload['amount'] ?? $data['amount'] ?? 0);
-                $chargeConfig = self::calculateFundingCharge($paidAmount, 'gateway');
-
-                if ($chargeConfig['type'] === 'percentage' && $chargeConfig['value'] > 0) {
-                    $amount = round($paidAmount / (1 + ($chargeConfig['value'] / 100)), 2);
-                    $charge = round($paidAmount - $amount, 2);
-                } else {
-                    $charge = min($paidAmount, $chargeConfig['charge']);
-                    $amount = max(0.0, $paidAmount - $charge);
-                }
-
-                $intent = [
-                    'user_id' => $user->id,
-                    'amount'  => $amount,
-                    'charge'  => $charge,
-                    'total'   => $paidAmount,
-                    'gateway' => 'payscribe',
-                ];
-            }
-
-            if ($intent) {
-                $paidAmount = (float) ($payload['amount'] ?? $data['amount'] ?? $data['paid_amount'] ?? $intent['total'] ?? 0);
-                $currency   = strtoupper((string) ($payload['currency'] ?? $data['currency'] ?? 'NGN'));
-
-                if ($paidAmount >= (float) $intent['total'] && ($currency === 'NGN' || empty($currency))) {
+            } elseif ($intent) {
+                if ($totalPaid >= (float) $intent['total']) {
                     try {
-                        $this->performCredit($reference, $intent);
-                    } catch (\RuntimeException $e) {
+                        $this->performCredit($reference, $intent, $altRefs);
+                    } catch (\RuntimeException) {
                         Log::info('PayScribe webhook: transaction already processed', ['reference' => $reference]);
                     }
                 } else {
-                    Log::critical('PayScribe webhook amount mismatch', [
+                    Log::critical('PayScribe verified amount mismatch', [
                         'reference'    => $reference,
                         'intent_total' => $intent['total'],
-                        'actual_paid'  => $paidAmount,
-                        'currency'     => $currency,
-                        'payload'      => $data,
+                        'actual_paid'  => $totalPaid,
                     ]);
                 }
             } else {
-                // Final fallback verification directly from PayScribe API
-                $lookup = !empty($transId) ? $transId : $reference;
-                $verification = \App\Services\PayscribePaymentService::verifyTransaction($lookup);
+                $userEmail   = $vData['customer']['email'] ?? $vData['email'] ?? $email;
+                $matchedUser = $userEmail ? \App\Models\User::where('email', $userEmail)->first() : $user;
 
-                if ($verification['success'] && $verification['paid']) {
-                    $totalPaid = (float) $verification['amount'];
-                    $vData     = $verification['data'] ?? [];
-                    $userEmail = $vData['customer']['email'] ?? $vData['email'] ?? $email;
-                    $matchedUser = $userEmail ? \App\Models\User::where('email', $userEmail)->first() : $user;
+                if ($matchedUser) {
+                    $split = $this->computeGatewayCreditSplit($totalPaid);
+                    $fallbackIntent = [
+                        'user_id' => $matchedUser->id,
+                        'amount'  => $split['amount'],
+                        'charge'  => $split['charge'],
+                        'total'   => $totalPaid,
+                        'gateway' => 'payscribe',
+                    ];
 
-                    if ($matchedUser) {
-                        $chargeConfig = self::calculateFundingCharge($totalPaid, 'gateway');
-                        if ($chargeConfig['type'] === 'percentage' && $chargeConfig['value'] > 0) {
-                            $amount = round($totalPaid / (1 + ($chargeConfig['value'] / 100)), 2);
-                            $charge = round($totalPaid - $amount, 2);
-                        } else {
-                            $charge = min($totalPaid, $chargeConfig['charge']);
-                            $amount = max(0.0, $totalPaid - $charge);
-                        }
-
-                        $fallbackIntent = [
-                            'user_id' => $matchedUser->id,
-                            'amount'  => $amount,
-                            'charge'  => $charge,
-                            'total'   => $totalPaid,
-                            'gateway' => 'payscribe',
-                        ];
-
-                        try {
-                            $this->performCredit($reference, $fallbackIntent);
-                        } catch (\RuntimeException $e) {
-                            Log::info('PayScribe webhook fallback: already processed', ['reference' => $reference]);
-                        }
+                    try {
+                        $this->performCredit($reference, $fallbackIntent, $altRefs);
+                    } catch (\RuntimeException) {
+                        Log::info('PayScribe webhook fallback: already processed', ['reference' => $reference]);
                     }
                 }
             }

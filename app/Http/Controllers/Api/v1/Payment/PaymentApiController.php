@@ -13,6 +13,7 @@ use App\Models\Wallet;
 use App\Models\WalletTransaction;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -196,9 +197,16 @@ class PaymentApiController extends Controller
             ]);
         }
 
-        // Verify with Paystack
+        $intent = Cache::get('funding_intent_' . $reference);
+        if ($intent && ($intent['user_id'] ?? null) !== $user->id) {
+            return response()->json(['status' => false, 'message' => 'Invalid payment reference.'], 403);
+        }
+
+        // Verify with Paystack (only if enabled & intent matches paystack if present)
         $secretKey = config('services.paystack.secret_key') ?: AppSetting::get('paystack_secret_key');
-        if ($secretKey) {
+        $paystackAllowed = AppSetting::get('paystack_status', '1') === '1'
+            && (!$intent || ($intent['gateway'] ?? '') === 'paystack');
+        if ($secretKey && $paystackAllowed) {
             $endpoint = "https://api.paystack.co/transaction/verify/{$reference}";
             $start = hrtime(true);
             $res = Http::withHeaders(['Authorization' => 'Bearer ' . $secretKey])
@@ -206,7 +214,11 @@ class PaymentApiController extends Controller
 
             $body = $res->json() ?? [];
             $duration = (int) ((hrtime(true) - $start) / 1e6);
-            $success = (($body['status'] ?? false) && (($body['data']['status'] ?? '') === 'success'));
+            $payData = $body['data'] ?? [];
+            $success = (($body['status'] ?? false) === true)
+                && strtolower((string) ($payData['status'] ?? '')) === 'success'
+                && strtoupper((string) ($payData['currency'] ?? '')) === 'NGN'
+                && ($payData['reference'] ?? '') === $reference;
 
             ApiLog::record([
                 'user_id'     => $user->id,
@@ -221,22 +233,29 @@ class PaymentApiController extends Controller
                 'duration_ms' => $duration,
                 'success'     => $success,
             ]);
-            if (($body['status'] ?? false) && (($body['data']['status'] ?? '') === 'success')) {
-                $payData = $body['data'];
+            if ($success) {
                 $amount  = ((float) $payData['amount']) / 100;
                 $fee     = ((float) ($payData['fees'] ?? 0)) / 100;
                 $credit  = max(0, $amount - $fee);
 
-                // Credit user wallet
+                if ($intent && $amount < (float) $intent['total']) {
+                    return response()->json(['status' => false, 'message' => 'Amount mismatch.'], 422);
+                }
+
+                // Credit user wallet atomically with lockForUpdate idempotency
                 DB::transaction(function () use ($user, $credit, $reference, $payData) {
                     $w = Wallet::where('user_id', $user->id)->lockForUpdate()->firstOrFail();
+                    if (WalletTransaction::where('reference', $reference)->lockForUpdate()->exists()) {
+                        return;
+                    }
                     $w->credit(
                         $credit,
                         'Wallet Funding via Paystack (' . $reference . ')',
                         $reference,
-                        ['source' => 'paystack', 'gateway_ref' => $payData['id'] ?? null, 'raw' => $payData]
+                        ['source' => 'paystack', 'gateway' => 'paystack', 'gateway_ref' => $payData['id'] ?? null, 'raw' => $payData]
                     );
                 });
+                Cache::forget('funding_intent_' . $reference);
 
                 $freshWallet = $user->fresh()->wallet;
 
@@ -254,21 +273,32 @@ class PaymentApiController extends Controller
         }
 
         // Verify with Payscribe
-        if (\App\Services\PayscribePaymentService::isConfigured()) {
+        $payscribeAllowed = \App\Services\PayscribePaymentService::isEnabled()
+            && \App\Services\PayscribePaymentService::isConfigured()
+            && (!$intent || ($intent['gateway'] ?? '') === 'payscribe');
+        if ($payscribeAllowed) {
             $verifyRes = \App\Services\PayscribePaymentService::verifyTransaction($reference);
-            if ($verifyRes['success'] && $verifyRes['paid']) {
+            if ($verifyRes['success'] && $verifyRes['paid'] && strtoupper((string) ($verifyRes['currency'] ?? '')) === 'NGN') {
                 $paidAmount = (float) $verifyRes['amount'];
                 $credit = $paidAmount > 0 ? $paidAmount : 0;
 
+                if ($intent && $paidAmount < (float) $intent['total']) {
+                    return response()->json(['status' => false, 'message' => 'Amount mismatch.'], 422);
+                }
+
                 DB::transaction(function () use ($user, $credit, $reference, $verifyRes) {
                     $wallet = $user->wallet()->lockForUpdate()->firstOrCreate([], ['balance' => 0]);
+                    if (WalletTransaction::where('reference', $reference)->lockForUpdate()->exists()) {
+                        return;
+                    }
                     $wallet->credit(
                         $credit,
                         'Wallet Funding via PayScribe',
                         $reference,
-                        ['source' => 'payscribe', 'raw' => $verifyRes['data']]
+                        ['source' => 'payscribe', 'gateway' => 'payscribe', 'raw' => $verifyRes['data']]
                     );
                 });
+                Cache::forget('funding_intent_' . $reference);
 
                 $freshWallet = $user->fresh()->wallet;
 

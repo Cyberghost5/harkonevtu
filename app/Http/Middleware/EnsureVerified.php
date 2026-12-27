@@ -11,12 +11,25 @@ class EnsureVerified
 {
     public function handle(Request $request, Closure $next): Response
     {
+        $user = $request->user();
+
+        if ($user && ($user->is_active === false || $user->trashed())) {
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json([
+                    'status'  => false,
+                    'message' => 'Your account has been deactivated.',
+                ], 403);
+            }
+            auth()->logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+            return redirect()->route('login')->with('error', 'Your account is deactivated.');
+        }
+
         // If admin has disabled email verification, pass through
         if (AppSetting::get('email_verification', '1') !== '1') {
             return $next($request);
         }
-
-        $user = $request->user();
 
         if ($user && !$user->hasVerifiedEmail()) {
             if ($request->expectsJson() || $request->is('api/*')) {

@@ -93,9 +93,15 @@ return [
     ],
 
     'payscribe' => [
-        'public_key' => env('PAYSCRIBE_PUBLIC_KEY'),
-        'secret_key' => env('PAYSCRIBE_SECRET_KEY'),
-        'base_url'   => env('PAYSCRIBE_BASE_URL', 'https://api.payscribe.ng/api/v1'),
+        'public_key'     => env('PAYSCRIBE_PUBLIC_KEY'),
+        'secret_key'     => env('PAYSCRIBE_SECRET_KEY'),
+        'webhook_secret' => env('PAYSCRIBE_WEBHOOK_SECRET'),
+        'base_url'       => env('PAYSCRIBE_BASE_URL', 'https://api.payscribe.ng/api/v1'),
+    ],
+
+    'monnify' => [
+        'api_key'    => env('MONNIFY_API_KEY'),
+        'secret_key' => env('MONNIFY_SECRET_KEY'),
     ],
 
     'smeplug' => [

@@ -499,6 +499,20 @@ class PayscribePaymentGatewayTest extends TestCase
         $payloadJson = json_encode($payloadArray);
         $signature = hash_hmac('sha256', $payloadJson, PayscribePaymentService::getSecretKey());
 
+        Http::fake([
+            '*api.payscribe.ng/api/v1/requery*' => Http::response([
+                'status'  => true,
+                'message' => [
+                    'details' => [
+                        'trans_id' => 'tx_psc_dva_555',
+                        'status'   => 'success',
+                        'amount'   => 4500,
+                        'currency' => 'NGN',
+                    ],
+                ],
+            ], 200),
+        ]);
+
         $response = $this->call(
             'POST',
             '/webhook/payscribe',
@@ -607,6 +621,20 @@ class PayscribePaymentGatewayTest extends TestCase
         ];
         $payloadJson = json_encode($payloadArray);
         $signature = hash_hmac('sha256', $payloadJson, PayscribePaymentService::getSecretKey());
+
+        Http::fake([
+            '*api.payscribe.ng/api/v1/requery*' => Http::response([
+                'status'  => true,
+                'message' => [
+                    'details' => [
+                        'trans_id' => 'tx_psc_dva_555',
+                        'status'   => 'success',
+                        'amount'   => 4500,
+                        'currency' => 'NGN',
+                    ],
+                ],
+            ], 200),
+        ]);
 
         $response = $this->call('POST', '/webhook/payscribe', [], [], [], [
             'HTTP_X_PAYSCRIBE_SIGNATURE' => $signature,
@@ -942,6 +970,20 @@ class PayscribePaymentGatewayTest extends TestCase
         $payloadJson = json_encode($payloadArray);
         $signature = hash_hmac('sha256', $payloadJson, PayscribePaymentService::getSecretKey());
 
+        Http::fake([
+            '*api.payscribe.ng/api/v1/requery*' => Http::response([
+                'status'  => true,
+                'message' => [
+                    'details' => [
+                        'trans_id' => 'tx_psc_dva_555',
+                        'status'   => 'success',
+                        'amount'   => 4500,
+                        'currency' => 'NGN',
+                    ],
+                ],
+            ], 200),
+        ]);
+
         $response = $this->call(
             'POST',
             '/webhook/payscribe',
@@ -995,6 +1037,20 @@ class PayscribePaymentGatewayTest extends TestCase
 
         $payloadJson = json_encode($payloadArray);
         $signature = hash_hmac('sha256', $payloadJson, PayscribePaymentService::getSecretKey());
+
+        Http::fake([
+            '*api.payscribe.ng/api/v1/requery*' => Http::response([
+                'status'  => true,
+                'message' => [
+                    'details' => [
+                        'trans_id' => 'tx_psc_dva_kevin_777',
+                        'status'   => 'success',
+                        'amount'   => 3000,
+                        'currency' => 'NGN',
+                    ],
+                ],
+            ], 200),
+        ]);
 
         // First webhook call
         $res1 = $this->call(

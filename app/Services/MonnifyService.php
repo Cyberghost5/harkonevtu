@@ -122,4 +122,86 @@ class MonnifyService
             throw $e;
         }
     }
+
+    /**
+     * Verify a Monnify transaction directly against Monnify's API.
+     *
+     * @return array{success:bool, paid:bool, amount:float, currency:string, transaction_reference:?string, payment_reference:?string, customer_email:?string, message:string, data:array}
+     */
+    public static function verifyTransaction(?string $transactionReference = null, ?string $paymentReference = null): array
+    {
+        $accessToken = self::getAccessToken();
+        if (!$accessToken) {
+            return [
+                'success'               => false,
+                'paid'                  => false,
+                'amount'                => 0.0,
+                'currency'              => 'NGN',
+                'transaction_reference' => $transactionReference,
+                'payment_reference'     => $paymentReference,
+                'customer_email'        => null,
+                'message'               => 'Could not authenticate with Monnify.',
+                'data'                  => [],
+            ];
+        }
+
+        $baseUrl = self::getBaseUrl();
+        $url     = !empty($transactionReference)
+            ? $baseUrl . '/api/v2/transactions/' . urlencode($transactionReference)
+            : $baseUrl . '/api/v2/transactions/find-by-ref?paymentReference=' . urlencode((string) $paymentReference);
+
+        $start = hrtime(true);
+        try {
+            $response   = Http::withToken($accessToken)->acceptJson()->timeout(15)->get($url);
+            $durationMs = (int) ((hrtime(true) - $start) / 1e6);
+            $body       = $response->json() ?? [];
+            $respBody   = $body['responseBody'] ?? [];
+
+            $paymentStatus = strtoupper((string) ($respBody['paymentStatus'] ?? $respBody['paymentResult'] ?? ''));
+            $currency      = strtoupper((string) ($respBody['currencyCode'] ?? 'NGN'));
+            $amountPaid    = (float) ($respBody['amountPaid'] ?? $respBody['amount'] ?? 0);
+            $isPaid        = $response->successful()
+                && ($body['requestSuccessful'] ?? false) === true
+                && in_array($paymentStatus, ['PAID', 'SUCCESSFUL'], true);
+
+            \App\Models\ApiLog::record([
+                'user_id'     => auth()->id(),
+                'service'     => 'funding_verify',
+                'provider'    => 'monnify',
+                'reference'   => $transactionReference ?: (string) $paymentReference,
+                'endpoint'    => $url,
+                'method'      => 'GET',
+                'payload'     => ['transactionReference' => $transactionReference, 'paymentReference' => $paymentReference],
+                'response'    => $body,
+                'http_status' => $response->status(),
+                'duration_ms' => $durationMs,
+                'success'     => $isPaid,
+            ]);
+
+            return [
+                'success'               => $isPaid,
+                'paid'                  => $isPaid,
+                'amount'                => $amountPaid,
+                'currency'              => $currency,
+                'transaction_reference' => $respBody['transactionReference'] ?? null,
+                'payment_reference'     => $respBody['paymentReference'] ?? null,
+                'customer_email'        => $respBody['customer']['email'] ?? null,
+                'message'               => $body['responseMessage'] ?? ($isPaid ? 'Verified' : 'Not paid'),
+                'data'                  => is_array($respBody) ? $respBody : [],
+            ];
+        } catch (\Throwable $e) {
+            Log::error('Monnify verification exception', ['error' => $e->getMessage()]);
+            return [
+                'success'               => false,
+                'paid'                  => false,
+                'amount'                => 0.0,
+                'currency'              => 'NGN',
+                'transaction_reference' => $transactionReference,
+                'payment_reference'     => $paymentReference,
+                'customer_email'        => null,
+                'message'               => $e->getMessage(),
+                'data'                  => [],
+            ];
+        }
+    }
 }
