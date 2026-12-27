@@ -210,7 +210,7 @@ class PayscribeKycVerificationTest extends TestCase
 
         $response = $this->actingAs($user)->postJson(route('kyc.submit'), [
             'id_type'   => 'bvn',
-            'id_number' => '00000000000',
+            'id_number' => '22394857199',
         ]);
 
         $response->assertStatus(422);

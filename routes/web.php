@@ -106,7 +106,7 @@ Route::middleware(['auth', 'ensure.verified', 'ensure.pin', 'ensure.not_locked']
 
     // KYC Verification
     Route::get('/kyc',       [\App\Http\Controllers\KycController::class, 'index'])->name('kyc.index');
-    Route::post('/kyc',      [\App\Http\Controllers\KycController::class, 'submit'])->name('kyc.submit');
+    Route::post('/kyc',      [\App\Http\Controllers\KycController::class, 'submit'])->middleware('throttle:pin-verify')->name('kyc.submit');
 
     // Stop Impersonation
     Route::post('/impersonate/stop', [\App\Http\Controllers\Admin\AdminUserController::class, 'stopImpersonate'])->name('users.impersonate.stop');
@@ -143,7 +143,7 @@ Route::middleware(['auth', 'ensure.verified', 'ensure.pin', 'ensure.not_locked']
         Route::post('/manual/submit', [WalletFundingController::class, 'submitManual'])->name('manual.submit');
 
         // Auto bank transfer (DVA)
-        Route::post('/auto/generate', [WalletFundingController::class, 'generateVirtualAccount'])->name('auto.generate');
+        Route::post('/auto/generate', [WalletFundingController::class, 'generateVirtualAccount'])->middleware('throttle:pin-verify')->name('auto.generate');
 
         // Coupon redemption
         Route::post('/coupon/redeem', [WalletFundingController::class, 'redeemCoupon'])->middleware('throttle:purchase')->name('coupon.redeem');

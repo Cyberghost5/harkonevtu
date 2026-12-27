@@ -61,7 +61,7 @@ class MonnifyIntegrationTest extends TestCase
 
         $this->actingAs($user);
         $response = $this->postJson(route('wallet.fund.auto.generate'), [
-            'bvn' => '12345678901'
+            'bvn' => '22394857162'
         ]);
 
         $response->assertStatus(200);

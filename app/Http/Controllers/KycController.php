@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AppSetting;
 use App\Models\WalletTransaction;
+use App\Rules\ValidBvn;
 use App\Services\KycService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -41,9 +42,19 @@ class KycController extends Controller
             ], 422);
         }
 
+        $request->merge([
+            'id_type'   => strtolower(trim((string) $request->input('id_type', ''))),
+            'id_number' => trim((string) $request->input('id_number', '')),
+        ]);
+
+        $idRules = ['required', 'string', 'digits:11'];
+        if ($request->input('id_type') === 'bvn') {
+            $idRules[] = new ValidBvn();
+        }
+
         $request->validate([
             'id_type'   => ['required', Rule::in(['bvn', 'nin'])],
-            'id_number' => ['required', 'string', 'numeric', 'digits:11'],
+            'id_number' => $idRules,
         ]);
 
         $parts = explode(' ', trim($user->name), 2);
@@ -60,13 +71,22 @@ class KycController extends Controller
         $fee = (float) AppSetting::get('kyc_fee', 0);
         $wallet = $user->wallet;
 
+        if ($fee > 0 && (!$wallet || $wallet->balance < $fee)) {
+            return response()->json([
+                'status'  => false,
+                'message' => 'Insufficient wallet balance. You need ₦' . number_format($fee, 2) . ' in your account to verify your KYC.'
+            ], 422);
+        }
+
+        if (!$this->kycService->isConfiguredForActiveProvider()) {
+            return response()->json([
+                'status'   => false,
+                'message'  => 'Identity verification service is not configured. Please contact support.',
+                'provider' => $this->kycService->getActiveProvider(),
+            ], 422);
+        }
+
         if ($fee > 0) {
-            if (!$wallet || $wallet->balance < $fee) {
-                return response()->json([
-                    'status'  => false,
-                    'message' => 'Insufficient wallet balance. You need ₦' . number_format($fee, 2) . ' in your account to verify your KYC.'
-                ], 422);
-            }
 
             DB::transaction(function () use ($user, $wallet, $fee, $request, $reference) {
                 $before = $wallet->balance;

@@ -20,16 +20,18 @@ class VirtualAccountService
      */
     public static function generateDva(User $user, string $bvn): array
     {
-        $results = [];
-        $errors  = [];
+        $results            = [];
+        $errors             = [];
+        $newlyCreatedNibss  = false;
 
         $activeProviders = VirtualAccount::getActiveProviders();
 
         if (empty($activeProviders)) {
             return [
-                'success'  => false,
-                'accounts' => [],
-                'errors'   => ['Virtual account generation is currently disabled or no payment gateway is available.'],
+                'success'             => false,
+                'accounts'            => [],
+                'errors'              => ['Virtual account generation is currently disabled or no payment gateway is available.'],
+                'newly_created_nibss' => false,
             ];
         }
 
@@ -193,6 +195,9 @@ class VirtualAccountService
                             ]
                         );
                         $results[] = $va;
+                        if ($va->wasRecentlyCreated) {
+                            $newlyCreatedNibss = true;
+                        }
                     }
                 }
             } catch (\Throwable $e) {
@@ -231,6 +236,9 @@ class VirtualAccountService
                             ]
                         );
                         $results[] = $va;
+                        if ($va->wasRecentlyCreated) {
+                            $newlyCreatedNibss = true;
+                        }
                     }
                 }
             } catch (\Throwable $e) {
@@ -240,9 +248,10 @@ class VirtualAccountService
         }
 
         return [
-            'success'  => !empty($results),
-            'accounts' => $results,
-            'errors'   => $errors,
+            'success'             => !empty($results),
+            'accounts'            => $results,
+            'errors'              => $errors,
+            'newly_created_nibss' => $newlyCreatedNibss,
         ];
     }
 

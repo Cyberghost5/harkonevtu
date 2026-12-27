@@ -340,13 +340,14 @@ class UserController extends Controller
     public function generateDva(Request $request): JsonResponse
     {
         $user = $request->user();
+        $request->merge(['bvn' => trim((string) $request->input('bvn', ''))]);
 
         $validator = Validator::make($request->all(), [
-            'bvn' => ['required', 'numeric', 'digits:11'],
+            'bvn' => ['required', 'string', 'digits:11', new \App\Rules\ValidBvn()],
         ]);
 
         if ($validator->fails()) {
-            return $this->jsonResponse(false, 'Validation failed.', null, 422, $validator->errors());
+            return $this->jsonResponse(false, 'Please enter a valid 11-digit Bank Verification Number (BVN).', null, 422, $validator->errors());
         }
 
         $activeProviders = VirtualAccount::getActiveProviders();
@@ -355,13 +356,33 @@ class UserController extends Controller
             return $this->jsonResponse(false, 'Virtual account generation is currently disabled or no payment gateway is available.', null, 400);
         }
 
+        $kycVerifiedThisRequest = false;
+        $kycService = app(\App\Services\KycService::class);
+        if ($user->kyc_status !== 'verified' && $kycService->isConfiguredForActiveProvider()) {
+            $parts     = explode(' ', trim($user->name), 2);
+            $firstname = trim($parts[0] ?? '');
+            $lastname  = trim($parts[1] ?? '');
+
+            if ($firstname === '' || $lastname === '') {
+                return $this->jsonResponse(false, 'Please update your full name (First and Last Name) in profile settings before verifying BVN.', null, 422);
+            }
+
+            $kycResult = $kycService->verifyIdentity('bvn', $request->bvn, $firstname, $lastname, $user);
+            if (!$kycResult['status']) {
+                $user->update(['kyc_status' => 'rejected']);
+                return $this->jsonResponse(false, $kycResult['message'] ?? 'BVN verification failed.', null, 422);
+            }
+
+            $kycVerifiedThisRequest = true;
+        }
+
         $res = \App\Services\VirtualAccountService::generateDva($user, $request->bvn);
 
         if (empty($res['accounts'])) {
             return $this->jsonResponse(false, 'Could not generate virtual accounts. ' . (!empty($res['errors']) ? implode(' | ', $res['errors']) : 'No payment gateways are currently active.'), null, 400);
         }
 
-        if ($user->kyc_status !== 'verified') {
+        if ($user->kyc_status !== 'verified' && ($kycVerifiedThisRequest || !empty($res['newly_created_nibss']))) {
             $user->update(['kyc_status' => 'verified']);
         }
 

@@ -177,14 +177,18 @@ class WalletFundingController extends Controller implements HasMiddleware
 
     public function generateVirtualAccount(Request $request): JsonResponse
     {
+        $request->merge(['bvn' => trim((string) $request->input('bvn', ''))]);
+
         $request->validate([
-            'bvn' => ['required', 'string', 'digits:11'],
+            'bvn' => ['required', 'string', 'digits:11', new \App\Rules\ValidBvn()],
         ]);
 
-        $user    = auth()->user();
-        $bvn     = $request->bvn; // Never stored in our DB - forwarded to providers only
-        $results = [];
-        $errors  = [];
+        $user                   = auth()->user();
+        $bvn                    = $request->bvn; // Never stored in our DB - forwarded to providers only
+        $results                = [];
+        $errors                 = [];
+        $kycVerifiedThisRequest = false;
+        $newlyCreatedNibss      = false;
 
         $activeProviders = VirtualAccount::getActiveProviders();
 
@@ -193,6 +197,32 @@ class WalletFundingController extends Controller implements HasMiddleware
                 'success' => false,
                 'message' => 'Virtual account generation is currently disabled or no payment gateway is available.',
             ], 422);
+        }
+
+        // Verify BVN against active KYC provider before creating virtual accounts or verifying user
+        $kycService = app(\App\Services\KycService::class);
+        if ($user->kyc_status !== 'verified' && $kycService->isConfiguredForActiveProvider()) {
+            $parts     = explode(' ', trim($user->name), 2);
+            $firstname = trim($parts[0] ?? '');
+            $lastname  = trim($parts[1] ?? '');
+
+            if ($firstname === '' || $lastname === '') {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Please update your full name (First and Last Name) in profile settings before verifying BVN.',
+                ], 422);
+            }
+
+            $kycResult = $kycService->verifyIdentity('bvn', $bvn, $firstname, $lastname, $user);
+            if (!$kycResult['status']) {
+                $user->update(['kyc_status' => 'rejected']);
+                return response()->json([
+                    'success' => false,
+                    'message' => $kycResult['message'] ?? 'BVN verification failed.',
+                ], 422);
+            }
+
+            $kycVerifiedThisRequest = true;
         }
 
         // ── Paystack DVA (Wema Bank + Titan) ──────────────────────────────────
@@ -356,6 +386,9 @@ class WalletFundingController extends Controller implements HasMiddleware
                             ]
                         );
                         $results[] = $va->only(['id', 'provider', 'bank_name', 'bank_code', 'account_number', 'account_name']);
+                        if ($va->wasRecentlyCreated) {
+                            $newlyCreatedNibss = true;
+                        }
                     }
                 }
             } catch (\Exception $e) {
@@ -394,6 +427,9 @@ class WalletFundingController extends Controller implements HasMiddleware
                             ]
                         );
                         $results[] = $va->only(['id', 'provider', 'bank_name', 'bank_code', 'account_number', 'account_name']);
+                        if ($va->wasRecentlyCreated) {
+                            $newlyCreatedNibss = true;
+                        }
                     }
                 }
             } catch (\Exception $e) {
@@ -409,7 +445,7 @@ class WalletFundingController extends Controller implements HasMiddleware
             ], 422);
         }
 
-        if ($user->kyc_status !== 'verified') {
+        if ($user->kyc_status !== 'verified' && ($kycVerifiedThisRequest || $newlyCreatedNibss)) {
             $user->update(['kyc_status' => 'verified']);
         }
 

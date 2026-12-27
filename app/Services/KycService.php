@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AppSetting;
 use App\Models\User;
+use App\Rules\ValidBvn;
 
 class KycService
 {
@@ -27,7 +28,18 @@ class KycService
     }
 
     /**
+     * Determine whether the currently active KYC provider has API credentials configured.
+     */
+    public function isConfiguredForActiveProvider(): bool
+    {
+        return $this->getActiveProvider() === 'payscribe'
+            ? $this->payscribeKycService->isConfigured()
+            : $this->qoreIDService->isConfigured();
+    }
+
+    /**
      * Verify user identity (BVN / NIN) using the active provider.
+     * Never falls back to simulated approval when provider keys are missing.
      */
     public function verifyIdentity(
         string $type,
@@ -36,65 +48,56 @@ class KycService
         string $lastName,
         ?User $user = null
     ): array {
+        $cleanType   = strtolower(trim($type));
+        $cleanNumber = trim($idNumber);
+
+        if ($cleanType === 'bvn' && !ValidBvn::isValidFormat($cleanNumber)) {
+            return [
+                'status'   => false,
+                'message'  => 'Please enter a valid 11-digit Bank Verification Number (BVN).',
+                'provider' => $this->getActiveProvider(),
+            ];
+        }
+
+        if ($cleanType === 'nin' && !preg_match('/^\d{11}$/', $cleanNumber)) {
+            return [
+                'status'   => false,
+                'message'  => 'Please enter a valid 11-digit National Identification Number (NIN).',
+                'provider' => $this->getActiveProvider(),
+            ];
+        }
+
         $provider = $this->getActiveProvider();
-        $userObj = $user ?? auth()->user();
 
         // ── 1. PAYSCRIBE PROVIDER ─────────────────────────────────────────────
         if ($provider === 'payscribe') {
             if (!$this->payscribeKycService->isConfigured()) {
-                return $this->simulateFallbackVerification($firstName, $lastName, $userObj, 'PayScribe (Simulation)');
+                return [
+                    'status'   => false,
+                    'message'  => 'Identity verification service is not configured. Please contact support.',
+                    'provider' => 'payscribe',
+                ];
             }
 
-            $result = $this->payscribeKycService->lookupIdentity($type, $idNumber, $firstName, $lastName);
+            $result = $this->payscribeKycService->lookupIdentity($cleanType, $cleanNumber, $firstName, $lastName);
             $result['provider'] = 'payscribe';
             return $result;
         }
 
         // ── 2. QOREID PROVIDER (DEFAULT) ──────────────────────────────────────
         if (!$this->qoreIDService->isConfigured()) {
-            return $this->simulateFallbackVerification($firstName, $lastName, $userObj, 'QoreID (Simulation)');
+            return [
+                'status'   => false,
+                'message'  => 'Identity verification service is not configured. Please contact support.',
+                'provider' => 'qoreid',
+            ];
         }
 
-        $result = $this->qoreIDService->verifyIdentity($type, $idNumber, $firstName, $lastName);
+        $result = $this->qoreIDService->verifyIdentity($cleanType, $cleanNumber, $firstName, $lastName);
         $result['provider'] = 'qoreid';
         if ($result['status'] && empty($result['message'])) {
             $result['message'] = 'Identity verified successfully via QoreID.';
         }
         return $result;
-    }
-
-    /**
-     * Local/sandbox simulated fallback if API keys are not yet configured.
-     */
-    protected function simulateFallbackVerification(
-        string $firstName,
-        string $lastName,
-        ?User $user,
-        string $providerLabel
-    ): array {
-        $userName = $user ? $user->name : "{$firstName} {$lastName}";
-        $firstNameInput = strtolower(trim($firstName));
-        $lastNameInput = strtolower(trim($lastName));
-        $userNames = array_map('strtolower', explode(' ', trim($userName)));
-
-        $nameMatches = in_array($firstNameInput, $userNames) || in_array($lastNameInput, $userNames);
-
-        if ($nameMatches) {
-            return [
-                'status'   => true,
-                'message'  => "Identity verified successfully ({$providerLabel}).",
-                'provider' => 'simulated',
-                'data'     => [
-                    'first_name' => $firstName,
-                    'last_name'  => $lastName,
-                ],
-            ];
-        }
-
-        return [
-            'status'   => false,
-            'message'  => 'Verification failed. The names retrieved from your profile do not match your account identity.',
-            'provider' => 'simulated',
-        ];
     }
 }

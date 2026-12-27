@@ -820,7 +820,7 @@ class PayscribePaymentGatewayTest extends TestCase
         ]);
 
         $response = $this->postJson(route('wallet.fund.auto.generate'), [
-            'bvn' => '12345678901',
+            'bvn' => '22394857162',
         ]);
 
         $response->assertStatus(200);
@@ -885,7 +885,7 @@ class PayscribePaymentGatewayTest extends TestCase
             'Authorization' => 'Bearer ' . $token,
             'Accept'        => 'application/json',
         ])->postJson('/api/v1/user/dva/generate', [
-            'bvn' => '12345678901',
+            'bvn' => '22394857162',
         ]);
 
         $response->assertStatus(200);
@@ -924,7 +924,7 @@ class PayscribePaymentGatewayTest extends TestCase
         Http::fake(); // No HTTP calls expected
 
         $response = $this->postJson(route('wallet.fund.auto.generate'), [
-            'bvn' => '12345678901',
+            'bvn' => '22394857162',
         ]);
 
         $response->assertStatus(200);
@@ -1247,7 +1247,7 @@ class PayscribePaymentGatewayTest extends TestCase
         ]);
 
         $res = $this->actingAs($user)->postJson(route('wallet.fund.auto.generate'), [
-            'bvn' => '22222222222',
+            'bvn' => '22394857162',
         ]);
 
         $res->assertStatus(200);
@@ -1275,14 +1275,14 @@ class PayscribePaymentGatewayTest extends TestCase
 
         // Web generation
         $resWeb = $this->actingAs($user)->postJson(route('wallet.fund.auto.generate'), [
-            'bvn' => '22222222222',
+            'bvn' => '22394857162',
         ]);
         $resWeb->assertStatus(422);
         $resWeb->assertJsonPath('success', false);
 
         // API generation
         $resApi = $this->withHeader('Authorization', 'Bearer ' . $token)->postJson('/api/v1/user/dva/generate', [
-            'bvn' => '22222222222',
+            'bvn' => '22394857162',
         ]);
         $resApi->assertStatus(400);
         $resApi->assertJsonPath('status', false);

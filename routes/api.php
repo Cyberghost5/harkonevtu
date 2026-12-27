@@ -51,7 +51,7 @@ Route::prefix('v1')->group(function () {
         Route::post('/pin/reset-request', [\App\Http\Controllers\Api\v1\User\UserController::class, 'requestPinReset'])->middleware('throttle:pin-verify');
         Route::put('/bank',               [\App\Http\Controllers\Api\v1\User\UserController::class, 'updateBank']);
         Route::post('/upgrade-agent',     [\App\Http\Controllers\Api\v1\User\UserController::class, 'upgradeAgent']);
-        Route::post('/dva/generate',      [\App\Http\Controllers\Api\v1\User\UserController::class, 'generateDva']);
+        Route::post('/dva/generate',      [\App\Http\Controllers\Api\v1\User\UserController::class, 'generateDva'])->middleware('throttle:pin-verify');
         Route::delete('/account',         [\App\Http\Controllers\Api\v1\User\UserController::class, 'deleteAccount']);
         Route::post('/account/delete',    [\App\Http\Controllers\Api\v1\User\UserController::class, 'deleteAccount']);
         Route::post('/device-token',      [\App\Http\Controllers\Api\v1\User\DeviceTokenController::class, 'updateDeviceToken']);
@@ -159,7 +159,7 @@ Route::prefix('v1')->group(function () {
 
         // KYC Verification
         Route::get('/kyc/status',                  [\App\Http\Controllers\Api\v1\Extra\ExtraApiController::class, 'kycStatus']);
-        Route::post('/kyc/submit',                 [\App\Http\Controllers\Api\v1\Extra\ExtraApiController::class, 'submitKyc']);
+        Route::post('/kyc/submit',                 [\App\Http\Controllers\Api\v1\Extra\ExtraApiController::class, 'submitKyc'])->middleware('throttle:pin-verify');
 
         // Beneficiaries (Airtime & Data)
         Route::prefix('beneficiaries')->group(function () {

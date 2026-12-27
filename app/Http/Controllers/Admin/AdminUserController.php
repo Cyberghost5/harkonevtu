@@ -362,8 +362,10 @@ class AdminUserController extends Controller
         if ($user->isSuperAdmin()) {
             abort(404);
         }
+        $request->merge(['bvn' => trim((string) $request->input('bvn', ''))]);
+
         $validated = $request->validate([
-            'bvn'      => ['required', 'string', 'numeric', 'digits:11'],
+            'bvn'      => ['required', 'string', 'digits:11', new \App\Rules\ValidBvn()],
             'provider' => ['nullable', 'string', 'in:all,payscribe,paystack,monnify,flutterwave'],
         ]);
 

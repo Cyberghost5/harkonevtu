@@ -62,9 +62,9 @@ class KycVerificationTest extends TestCase
         $response->assertJsonValidationErrors(['id_type', 'id_number']);
     }
 
-    public function test_simulated_kyc_verification_succeeds_if_profile_contains_full_name(): void
+    public function test_unconfigured_kyc_provider_fails_closed_instead_of_simulating(): void
     {
-        // Set QoreID to unconfigured to trigger sandbox fallback logic
+        // Set QoreID to unconfigured — must NEVER auto-verify
         AppSetting::set('qoreid_client_key', '');
         AppSetting::set('qoreid_secret_key', '');
 
@@ -80,15 +80,145 @@ class KycVerificationTest extends TestCase
         $this->actingAs($user);
 
         $response = $this->postJson(route('kyc.submit'), [
-            'id_type' => 'nin',
-            'id_number' => '12345678901',
+            'id_type' => 'bvn',
+            'id_number' => '22394857162',
         ]);
 
-        $response->assertStatus(200);
-        $response->assertJsonPath('status', true);
+        $response->assertStatus(422);
+        $response->assertJsonPath('status', false);
 
         $user->refresh();
-        $this->assertEquals('verified', $user->kyc_status);
+        $this->assertEquals('pending', $user->kyc_status);
+    }
+
+    public function test_dummy_and_malformed_bvns_are_rejected_everywhere(): void
+    {
+        AppSetting::set('qoreid_client_key', 'test_client_key');
+        AppSetting::set('qoreid_secret_key', 'test_secret_key');
+        AppSetting::set('paystack_status', '1');
+        AppSetting::set('paystack_secret_key', 'sk_test_paystack');
+
+        $user = User::factory()->create([
+            'name' => 'Alice Smith',
+            'is_admin' => false,
+            'is_active' => true,
+            'kyc_status' => 'pending',
+            'transaction_pin' => bcrypt('1234'),
+            'email_verified_at' => now(),
+            'phone_verified_at' => now(),
+        ]);
+        $token = $user->createToken('test')->plainTextToken;
+
+        Http::fake();
+
+        $badBvns = ['123456789', '12345678901', '01234567890', '11111111111', '00000000000', '22222222222', '22113344556'];
+        foreach ($badBvns as $badBvn) {
+            $this->assertFalse(\App\Rules\ValidBvn::isValidFormat($badBvn), "Expected {$badBvn} to fail BVN format check.");
+        }
+
+        // Verify all 4 KYC & DVA endpoints reject representative malformed/dummy BVNs
+        foreach (['123456789', '12345678901'] as $badBvn) {
+            $this->actingAs($user)->postJson(route('kyc.submit'), [
+                'id_type'   => 'bvn',
+                'id_number' => $badBvn,
+            ])->assertStatus(422)->assertJsonValidationErrors('id_number');
+
+            $this->actingAs($user)->postJson(route('wallet.fund.auto.generate'), [
+                'bvn' => $badBvn,
+            ])->assertStatus(422)->assertJsonValidationErrors('bvn');
+
+            $this->withHeader('Authorization', 'Bearer ' . $token)->postJson('/api/v1/user/dva/generate', [
+                'bvn' => $badBvn,
+            ])->assertStatus(422);
+
+            $this->withHeader('Authorization', 'Bearer ' . $token)->postJson('/api/v1/kyc/submit', [
+                'id_type' => 'bvn',
+                'bvn'     => $badBvn,
+            ])->assertStatus(422);
+        }
+
+        Http::assertNothingSent();
+        $this->assertEquals('pending', $user->fresh()->kyc_status);
+    }
+
+    public function test_paystack_only_dva_without_kyc_does_not_auto_verify_kyc(): void
+    {
+        AppSetting::set('qoreid_client_key', '');
+        AppSetting::set('qoreid_secret_key', '');
+        AppSetting::set('paystack_status', '1');
+        AppSetting::set('paystack_secret_key', 'sk_test_paystack');
+        AppSetting::set('payscribe_status', '0');
+        AppSetting::set('monnify_status', '0');
+        AppSetting::set('flutterwave_status', '0');
+
+        $user = User::factory()->create([
+            'name' => 'Pam Beesly',
+            'is_admin' => false,
+            'is_active' => true,
+            'kyc_status' => 'pending',
+            'transaction_pin' => bcrypt('1234'),
+            'email_verified_at' => now(),
+            'phone_verified_at' => now(),
+        ]);
+
+        Http::fake([
+            'https://api.paystack.co/customer' => Http::response([
+                'status' => true,
+                'data'   => ['customer_code' => 'CUS_TEST_123'],
+            ], 200),
+            'https://api.paystack.co/dedicated_account' => Http::response([
+                'status' => true,
+                'data'   => [
+                    'account_number' => '1234567890',
+                    'account_name'   => 'VTU/PAM BEESLY',
+                    'bank'           => ['name' => 'Wema Bank'],
+                ],
+            ], 200),
+        ]);
+
+        $this->actingAs($user)->postJson(route('wallet.fund.auto.generate'), [
+            'bvn' => '22394857162',
+        ])->assertStatus(200);
+
+        $this->assertEquals('pending', $user->fresh()->kyc_status);
+    }
+
+    public function test_dva_generation_rejects_wrong_bvn_via_configured_kyc_provider(): void
+    {
+        AppSetting::set('kyc_provider', 'payscribe');
+        AppSetting::set('payscribe_secret_key', 'ps_sec_test_123');
+        config(['services.payscribe.secret_key' => 'ps_sec_test_123']);
+        AppSetting::set('payscribe_status', '1');
+        AppSetting::set('paystack_status', '0');
+        AppSetting::set('flutterwave_status', '0');
+        AppSetting::set('monnify_status', '0');
+
+        $user = User::factory()->create([
+            'name' => 'John Doe',
+            'is_admin' => false,
+            'is_active' => true,
+            'kyc_status' => 'pending',
+            'transaction_pin' => bcrypt('1234'),
+            'email_verified_at' => now(),
+            'phone_verified_at' => now(),
+        ]);
+
+        Http::fake([
+            'https://api.payscribe.ng/api/v1/kyc/lookup*' => Http::response([
+                'status'      => false,
+                'description' => 'Invalid BVN or Record not found',
+                'status_code' => 404,
+            ], 404),
+        ]);
+
+        $response = $this->actingAs($user)->postJson(route('wallet.fund.auto.generate'), [
+            'bvn' => '22394857162',
+        ]);
+
+        $response->assertStatus(422);
+        $response->assertJsonPath('success', false);
+        $this->assertEquals('rejected', $user->fresh()->kyc_status);
+        $this->assertDatabaseCount('virtual_accounts', 0);
     }
 
     public function test_simulated_kyc_verification_fails_if_profile_name_is_incomplete(): void
@@ -201,7 +331,15 @@ class KycVerificationTest extends TestCase
     public function test_submitting_verification_with_sufficient_wallet_balance_debits_fee_and_succeeds(): void
     {
         AppSetting::set('kyc_fee', '1000');
-        AppSetting::set('qoreid_client_key', ''); // fallback sandboxed
+        AppSetting::set('qoreid_client_key', 'test_client_key');
+        AppSetting::set('qoreid_secret_key', 'test_secret_key');
+
+        Http::fake([
+            'https://api.qoreid.com/token' => Http::response(['accessToken' => 'mock_token_fee'], 200),
+            'https://api.qoreid.com/v1/ng/identities/nin/*' => Http::response([
+                'summary' => ['nin_match' => ['status' => 'MATCH']],
+            ], 200),
+        ]);
 
         $user = User::factory()->create([
             'name' => 'Alice Smith',

@@ -131,7 +131,17 @@ class PayscribeKycService
                 ];
             }
 
-            // 2. Name Matching Verification
+            // 2. Verify returned ID number if included in response details
+            $returnedId = trim((string) ($details['bvn'] ?? $details['nin'] ?? $details['id_number'] ?? ''));
+            if ($returnedId !== '' && $returnedId !== $cleanNumber) {
+                return [
+                    'status'  => false,
+                    'message' => 'Identity verification mismatch. Returned identity number does not match submission.',
+                    'data'    => $details,
+                ];
+            }
+
+            // 3. Name Matching Verification
             $retrievedFirst  = strtolower(trim($details['first_name'] ?? ''));
             $retrievedLast   = strtolower(trim($details['last_name'] ?? ''));
             $retrievedMiddle = strtolower(trim($details['middle_name'] ?? ''));
@@ -173,7 +183,7 @@ class PayscribeKycService
         string $retrievedLast,
         string $retrievedMiddle = ''
     ): bool {
-        $inputTokens = array_filter(array_map('strtolower', preg_split('/\s+/', "{$inputFirst} {$inputLast}")));
+        $inputTokens = array_filter(array_map('strtolower', preg_split('/\s+/', trim("{$inputFirst} {$inputLast}"))));
         $retrievedTokens = array_filter(array_map('strtolower', array_filter([$retrievedFirst, $retrievedLast, $retrievedMiddle])));
 
         if (empty($inputTokens) || empty($retrievedTokens)) {
@@ -184,8 +194,11 @@ class PayscribeKycService
         $matchedCount = 0;
         foreach ($inputTokens as $token) {
             foreach ($retrievedTokens as $retToken) {
-                // Exact match or substring match for hyphenated / compound names
-                if ($token === $retToken || str_contains($token, $retToken) || str_contains($retToken, $token)) {
+                $substringMatch = strlen($token) >= 3
+                    && strlen($retToken) >= 3
+                    && (str_contains($token, $retToken) || str_contains($retToken, $token));
+
+                if ($token === $retToken || $substringMatch) {
                     $matchedCount++;
                     break;
                 }

@@ -1059,17 +1059,22 @@ class ExtraApiController extends Controller
         }
 
         // Normalize id_type and id_number if passed directly as bvn or nin
-        $idType = strtolower((string) ($request->input('id_type') ?? ($request->filled('bvn') ? 'bvn' : ($request->filled('nin') ? 'nin' : ''))));
-        $idNumber = (string) ($request->input('id_number') ?? ($idType === 'bvn' ? $request->input('bvn') : $request->input('nin')));
+        $idType = strtolower(trim((string) ($request->input('id_type') ?? ($request->filled('bvn') ? 'bvn' : ($request->filled('nin') ? 'nin' : '')))));
+        $idNumber = trim((string) ($request->input('id_number') ?? ($idType === 'bvn' ? $request->input('bvn') : $request->input('nin'))));
 
         $request->merge([
             'id_type'   => $idType,
             'id_number' => $idNumber,
         ]);
 
+        $idRules = ['required', 'string', 'digits:11'];
+        if ($idType === 'bvn') {
+            $idRules[] = new \App\Rules\ValidBvn();
+        }
+
         $request->validate([
             'id_type'   => ['required', 'string', 'in:bvn,nin'],
-            'id_number' => ['required', 'string', 'numeric', 'digits:11'],
+            'id_number' => $idRules,
         ]);
 
         $parts = explode(' ', trim($user->name), 2);
@@ -1088,13 +1093,22 @@ class ExtraApiController extends Controller
         $wallet = $user->wallet;
         $reference = 'KYC-' . strtoupper(uniqid());
 
+        if ($fee > 0 && (!$wallet || $wallet->balance < $fee)) {
+            return response()->json([
+                'status'  => false,
+                'message' => 'Insufficient wallet balance. You need ₦' . number_format($fee, 2) . ' in your account to verify your KYC.'
+            ], 422);
+        }
+
+        if (!$kycService->isConfiguredForActiveProvider()) {
+            return response()->json([
+                'status'   => false,
+                'message'  => 'Identity verification service is not configured. Please contact support.',
+                'provider' => $kycService->getActiveProvider(),
+            ], 422);
+        }
+
         if ($fee > 0) {
-            if (!$wallet || $wallet->balance < $fee) {
-                return response()->json([
-                    'status'  => false,
-                    'message' => 'Insufficient wallet balance. You need ₦' . number_format($fee, 2) . ' in your account to verify your KYC.'
-                ], 422);
-            }
 
             DB::transaction(function () use ($user, $wallet, $fee, $request, $reference) {
                 $before = $wallet->balance;
