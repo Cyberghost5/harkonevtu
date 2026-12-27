@@ -355,6 +355,15 @@
                 @endif
 
                 @if(auth()->user()->isSuperAdmin())
+                @php $g = request()->routeIs('admin.gemini*'); @endphp
+                <a href="{{ route('admin.gemini') }}"
+                   class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150"
+                   style="{{ $g ? 'background:'.$themeColor.';color:#fff' : 'color:rgba(255,255,255,0.7)' }}"
+                   @unless($g) onmouseover="this.style.background='rgba(255,255,255,0.08)';this.style.color='#fff';" onmouseout="this.style.background='transparent';this.style.color='rgba(255,255,255,0.7)';" @endunless>
+                    <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C12 7.52 16.48 12 22 12C16.48 12 12 16.48 12 22C12 16.48 7.52 12 2 12C7.52 12 12 7.52 12 2Z"/></svg>
+                    Gemini AI
+                </a>
+
                 @php $a = request()->routeIs('admin.monitoring'); @endphp
                 <a href="{{ route('admin.monitoring') }}"
                    class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-150"
@@ -430,6 +439,24 @@
                     </div>
                 </div>
                 <div class="flex items-center gap-3 ml-auto">
+                    @if(auth()->user()->isSuperAdmin())
+                    <button type="button" onclick="openGeminiDrawer()"
+                            title="Ask Gemini AI"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-[#f0f4f9] hover:bg-[#e3eaf3] dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 transition-colors">
+                        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none">
+                            <defs>
+                                <linearGradient id="geminiGradTopbar" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" stop-color="#4285F4"/>
+                                    <stop offset="50%" stop-color="#9B72CB"/>
+                                    <stop offset="100%" stop-color="#D96570"/>
+                                </linearGradient>
+                            </defs>
+                            <path d="M12 2C12 7.52 16.48 12 22 12C16.48 12 12 16.48 12 22C12 16.48 7.52 12 2 12C7.52 12 12 7.52 12 2Z" fill="url(#geminiGradTopbar)"/>
+                        </svg>
+                        <span class="hidden sm:inline">Ask Gemini</span>
+                    </button>
+                    @endif
+
                     {{-- Dark mode toggle --}}
                     <button onclick="toggleTheme()"
                             class="p-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors">
@@ -804,6 +831,9 @@
             }
         })();
     </script>
+    @if(auth()->user()->isSuperAdmin())
+        @include('admin.gemini._drawer')
+    @endif
     @yield('scripts')
 
     @auth

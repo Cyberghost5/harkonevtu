@@ -1065,6 +1065,54 @@
                 </div>
             </div>
 
+            {{-- ── Google Gemini AI (Super Admin System Assistant) ──────── --}}
+            <div class="px-6 py-6 border-b border-slate-100">
+                <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <div>
+                        <h4 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                            Google Gemini AI
+                            <span class="text-sm font-normal text-slate-400">from
+                                <span class="text-indigo-500 font-semibold">Google AI Studio</span>
+                            </span>
+                            @if(!empty($s['gemini_api_key']) || config('services.gemini.api_key'))
+                                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700">API Key Configured</span>
+                            @endif
+                        </h4>
+                        <p class="text-xs text-slate-500 mt-0.5">Powers the Super Admin Gemini Workspace for read-only natural-language system queries.</p>
+                    </div>
+                    <label class="relative inline-flex items-center cursor-pointer">
+                        <input type="hidden" name="gemini_status" value="0">
+                        <input type="checkbox" name="gemini_status" value="1" {{ ($s['gemini_status'] ?? '1') === '1' ? 'checked' : '' }}
+                               class="sr-only peer provider-toggle" data-target="section-gemini-ai">
+                        <div class="w-11 h-6 bg-slate-200 peer-focus:outline-none rounded-full peer dark:bg-slate-700 peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-vtu-primary"></div>
+                        <span class="ml-2.5 text-xs font-bold status-label uppercase tracking-wider {{ ($s['gemini_status'] ?? '1') === '1' ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500' }}">
+                            {{ ($s['gemini_status'] ?? '1') === '1' ? 'Enabled' : 'Disabled' }}
+                        </span>
+                    </label>
+                </div>
+                <div id="section-gemini-ai" class="provider-content transition-all duration-300 {{ ($s['gemini_status'] ?? '1') === '1' ? '' : 'hidden' }}">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs font-medium text-slate-500 mb-1">Gemini API Key</label>
+                            <input type="password" name="gemini_api_key" value="" autocomplete="new-password"
+                                   placeholder="{{ !empty($s['gemini_api_key']) ? 'Saved — leave blank to keep existing key' : 'AIza... (or set GEMINI_API_KEY in .env)' }}"
+                                   class="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-vtu-primary/30">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-medium text-slate-500 mb-1">Default Gemini Model</label>
+                            <select name="gemini_model" class="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-vtu-primary/30">
+                                @php $curGeminiModel = $s['gemini_model'] ?? 'gemini-helium'; @endphp
+                                <option value="gemini-helium" {{ $curGeminiModel === 'gemini-helium' ? 'selected' : '' }}>Gemini Helium (gemini-helium) — Fast Default</option>
+                                <option value="gemini-4-neon" {{ $curGeminiModel === 'gemini-4-neon' ? 'selected' : '' }}>Gemini 4 Neon (gemini-4-neon) — Frontier</option>
+                                <option value="gemini-4-carbon" {{ $curGeminiModel === 'gemini-4-carbon' ? 'selected' : '' }}>Gemini 4 Carbon (gemini-4-carbon) — Deep Reasoning</option>
+                                <option value="gemini-3.5-flash-lite" {{ $curGeminiModel === 'gemini-3.5-flash-lite' ? 'selected' : '' }}>Gemini 3.5 Flash-Lite (gemini-3.5-flash-lite) — Ultra-Fast</option>
+                                <option value="gemini-4-hydrogen" {{ $curGeminiModel === 'gemini-4-hydrogen' ? 'selected' : '' }}>Gemini 4 Hydrogen (gemini-4-hydrogen)</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
             {{-- ── KYC Verification Provider ────────────────────────────── --}}
             <div class="px-6 py-6 border-b border-slate-100">
                 <div class="flex flex-wrap items-center justify-between gap-3 mb-4">

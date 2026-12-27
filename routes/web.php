@@ -375,10 +375,17 @@ Route::prefix('admin')->name('admin.')->middleware(['auth', 'admin', 'ensure.not
     Route::patch('/coupons/{coupon}',  [AdminCouponController::class, 'update'])->name('coupons.update')->middleware('permission:coupons.update');
     Route::delete('/coupons/{coupon}', [AdminCouponController::class, 'destroy'])->name('coupons.destroy')->middleware('permission:coupons.delete');
 
-    // Server Monitoring (Super Admin only)
+    // Server Monitoring & Gemini AI (Super Admin only)
     Route::middleware('super_admin')->group(function () {
-        Route::get('/monitoring',          [\App\Http\Controllers\Admin\AdminMonitoringController::class, 'index'])->name('monitoring');
-        Route::get('/monitoring/data',     [\App\Http\Controllers\Admin\AdminMonitoringController::class, 'data'])->name('monitoring.data');
+        Route::get('/monitoring',                          [\App\Http\Controllers\Admin\AdminMonitoringController::class, 'index'])->name('monitoring');
+        Route::get('/monitoring/data',                     [\App\Http\Controllers\Admin\AdminMonitoringController::class, 'data'])->name('monitoring.data');
+
+        Route::get('/gemini',                              [\App\Http\Controllers\Admin\AdminGeminiController::class, 'index'])->name('gemini');
+        Route::get('/gemini/conversations',                [\App\Http\Controllers\Admin\AdminGeminiController::class, 'conversations'])->name('gemini.conversations');
+        Route::get('/gemini/conversations/{conversation}', [\App\Http\Controllers\Admin\AdminGeminiController::class, 'show'])->name('gemini.show');
+        Route::post('/gemini/ask',                         [\App\Http\Controllers\Admin\AdminGeminiController::class, 'ask'])->name('gemini.ask');
+        Route::patch('/gemini/conversations/{conversation}',[\App\Http\Controllers\Admin\AdminGeminiController::class, 'rename'])->name('gemini.rename');
+        Route::delete('/gemini/conversations/{conversation}',[\App\Http\Controllers\Admin\AdminGeminiController::class, 'destroy'])->name('gemini.destroy');
     });
 });
 

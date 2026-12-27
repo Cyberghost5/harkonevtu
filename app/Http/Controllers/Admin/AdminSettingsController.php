@@ -130,6 +130,7 @@ class AdminSettingsController extends Controller
             'glo_ers_username','glo_ers_password','glo_ers_endpoint','glo_ers_mode','glo_ers_client_id','glo_ers_distributor_id','glo_ers_distributor_userid','glo_ers_status',
             'nine_mobile_evc_username','nine_mobile_evc_password','nine_mobile_evc_key','nine_mobile_evc_token','nine_mobile_evc_source_id','nine_mobile_evc_third_party_id','nine_mobile_evc_channel_id','nine_mobile_evc_endpoint','nine_mobile_evc_mode','nine_mobile_evc_status',
             'google_client_id','google_client_secret','google_redirect_uri','google_auth_status',
+            'gemini_api_key','gemini_model','gemini_status',
             'airtime2cash_phone','airtime2cash_tx_charge','airtime2cash_max_per_payment','airtime2cash_min_per_payment',
             'airtime2cash_phone_mtn','airtime2cash_charge_mtn','airtime2cash_status_mtn',
             'airtime2cash_phone_airtel','airtime2cash_charge_airtel','airtime2cash_status_airtel',
@@ -143,7 +144,7 @@ class AdminSettingsController extends Controller
             'flutterwave_status','paystack_status','monnify_status','payscribe_status','smeplug_status','vtpass_status',
             'primebiller_status','aabaxztech_status','autopilot_status','easyaccess_status','legitdataway_status',
             'merrybills_status','clubkonnect_status','globacom_status','termii_status','bulksms_status',
-            'onesignal_status','qoreid_status','mtn_ers_status','glo_ers_status','nine_mobile_evc_status','google_auth_status',
+            'onesignal_status','qoreid_status','mtn_ers_status','glo_ers_status','nine_mobile_evc_status','google_auth_status','gemini_status',
             'airtime2cash_status_mtn','airtime2cash_status_airtel','airtime2cash_status_glo','airtime2cash_status_9mobile',
         ];
         foreach ($statusKeys as $stKey) {
@@ -157,10 +158,10 @@ class AdminSettingsController extends Controller
 
     public function updateApiKeys(Request $request)
     {
-        $passwordFields = ['vtpass_password','aabaxztech_password','legitdataway_password','merrybills_password', 'mtn_ers_pin', 'glo_ers_password', 'nine_mobile_evc_password', 'nine_mobile_evc_key', 'nine_mobile_evc_token', 'google_client_secret', 'payscribe_secret_key', 'smeplug_private_key'];
+        $passwordFields = ['vtpass_password','aabaxztech_password','legitdataway_password','merrybills_password', 'mtn_ers_pin', 'glo_ers_password', 'nine_mobile_evc_password', 'nine_mobile_evc_key', 'nine_mobile_evc_token', 'google_client_secret', 'gemini_api_key', 'payscribe_secret_key', 'smeplug_private_key'];
         $data = $request->except(['_token','_method']);
         foreach ($data as $key => $value) {
-            if (in_array($key, $passwordFields) && $value === '') {
+            if (in_array($key, $passwordFields) && ($value === null || $value === '')) {
                 continue; // don't wipe existing passwords
             }
             if (is_string($value)) {
