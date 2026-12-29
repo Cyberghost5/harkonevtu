@@ -111,9 +111,15 @@ class Wallet extends Model
 
     /**
      * Move referral balance into main wallet as a regular credit.
+     *
+     * @throws \RuntimeException if referral balance is insufficient
      */
     public function withdrawReferral(float $amount): WalletTransaction
     {
+        if ($amount <= 0 || (float) $this->referral_balance < $amount) {
+            throw new \RuntimeException('Insufficient referral balance.');
+        }
+
         $this->decrement('referral_balance', $amount);
         return $this->credit(
             $amount,

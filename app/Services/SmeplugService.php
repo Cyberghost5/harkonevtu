@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\ApiLog;
 use App\Models\AppSetting;
 use App\Models\ServiceTransaction;
+use App\Models\Wallet;
 use App\Models\WalletTransaction;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -435,17 +436,33 @@ class SmeplugService
             return ['status' => 'ok', 'message' => 'Transaction not found or non-service event logged.'];
         }
 
-        $isSuccessful = in_array($status, ['success', 'successful', 'delivered'], true);
-        $isFailed     = in_array($status, ['failed', 'cancelled', 'reversed', 'error'], true);
+        // Always query SME Plug API directly before accepting a terminal status or issuing a refund
+        $lookupRef = $serviceTxn->api_reference ?: ($smeRef ?: $serviceTxn->reference);
+        $verified  = $this->queryTransaction((string) $lookupRef);
+        $vData     = is_array($verified['data'] ?? null) ? $verified['data'] : ($verified['response'] ?? []);
+        $verifiedStatus = strtolower((string) ($vData['status'] ?? ($vData['transaction']['status'] ?? '')));
+
+        if (!$verified['success'] || $verifiedStatus === '') {
+            return ['status' => 'ignored', 'message' => 'Unable to verify transaction status with SME Plug.'];
+        }
+
+        $isSuccessful = in_array($verifiedStatus, ['success', 'successful', 'delivered'], true);
+        $isFailed     = in_array($verifiedStatus, ['failed', 'cancelled', 'reversed', 'error'], true);
 
         if ($isSuccessful) {
-            if ($serviceTxn->status !== 'success') {
-                $serviceTxn->update([
-                    'status'       => 'success',
-                    'api_response' => array_merge($serviceTxn->api_response ?? [], ['webhook' => $payload]),
-                ]);
+            $markedSuccess = false;
+            DB::transaction(function () use ($serviceTxn, $payload, $vData, &$markedSuccess) {
+                $lockedTxn = ServiceTransaction::where('id', $serviceTxn->id)->lockForUpdate()->first();
+                if ($lockedTxn && $lockedTxn->status === 'pending') {
+                    $lockedTxn->update([
+                        'status'       => 'success',
+                        'api_response' => array_merge($lockedTxn->api_response ?? [], ['webhook' => $payload, 'verified' => $vData]),
+                    ]);
+                    $markedSuccess = true;
+                }
+            });
 
-                // Send push notification if configured
+            if ($markedSuccess) {
                 try {
                     $formattedService = ucfirst($serviceTxn->service_type);
                     $title = $formattedService . ' Purchase Successful';
@@ -459,30 +476,39 @@ class SmeplugService
         }
 
         if ($isFailed) {
-            if ($serviceTxn->status !== 'failed' && $serviceTxn->status !== 'refunded') {
-                DB::transaction(function () use ($serviceTxn, $payload) {
-                    $serviceTxn->update([
-                        'status'       => 'refunded',
-                        'api_response' => array_merge($serviceTxn->api_response ?? [], ['webhook' => $payload]),
-                    ]);
+            $refundedNow = false;
+            DB::transaction(function () use ($serviceTxn, $payload, $vData, &$refundedNow) {
+                $lockedTxn = ServiceTransaction::where('id', $serviceTxn->id)->lockForUpdate()->first();
+                // Only pending transactions may transition to refunded — never refund already-delivered orders
+                if (!$lockedTxn || $lockedTxn->status !== 'pending') {
+                    return;
+                }
 
-                    $user = $serviceTxn->user;
-                    if ($user && $user->wallet) {
-                        $refundRef = 'REF_' . $serviceTxn->reference;
-                        if (!WalletTransaction::where('reference', $refundRef)->exists()) {
-                            $user->wallet->credit(
-                                (float) $serviceTxn->amount,
-                                'Refund: ' . ucfirst($serviceTxn->service_type) . ' delivery failed (SME Plug webhook)',
-                                $refundRef,
-                                ['source' => 'webhook', 'provider' => 'smeplug', 'original_reference' => $serviceTxn->reference]
-                            );
-                        }
+                $lockedTxn->update([
+                    'status'       => 'refunded',
+                    'api_response' => array_merge($lockedTxn->api_response ?? [], ['webhook' => $payload, 'verified' => $vData]),
+                ]);
+
+                $wallet = Wallet::where('user_id', $lockedTxn->user_id)->lockForUpdate()->first();
+                if ($wallet) {
+                    $refundRef = 'REF_' . $lockedTxn->reference;
+                    if (!WalletTransaction::where('reference', $refundRef)->lockForUpdate()->exists()) {
+                        $wallet->credit(
+                            (float) $lockedTxn->amount,
+                            'Refund: ' . ucfirst($lockedTxn->service_type) . ' delivery failed (SME Plug webhook)',
+                            $refundRef,
+                            ['source' => 'webhook', 'provider' => 'smeplug', 'original_reference' => $lockedTxn->reference]
+                        );
+                        $refundedNow = true;
                     }
-                });
-            }
-            return ['status' => 'refunded', 'message' => 'Transaction marked refunded and credited to wallet.'];
+                }
+            });
+
+            return $refundedNow
+                ? ['status' => 'refunded', 'message' => 'Transaction marked refunded and credited to wallet.']
+                : ['status' => 'ok', 'message' => 'Transaction not eligible for refund.'];
         }
 
-        return ['status' => 'ok', 'message' => 'Unhandled status: ' . $status];
+        return ['status' => 'ok', 'message' => 'Unhandled verified status: ' . $verifiedStatus];
     }
 }

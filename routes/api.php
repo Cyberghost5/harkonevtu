@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Route;
 Route::get('/docs', [\App\Http\Controllers\ApiDocController::class, 'index']);
 
 // Provider Webhook fallback on api prefix (/api/webhook/smeplug)
-Route::post('/webhook/smeplug', [\App\Http\Controllers\WalletFundingController::class, 'smeplugWebhook']);
+Route::post('/webhook/smeplug', [\App\Http\Controllers\WalletFundingController::class, 'smeplugWebhook'])->middleware('throttle:webhooks');
 
 Route::prefix('v1')->group(function () {
 

@@ -257,29 +257,32 @@ class UserSettingsController extends Controller
     public function upgradeToAgent(Request $request): RedirectResponse
     {
         $user = $request->user();
+        $fee  = (float) AppSetting::get('agent_upgrade_fee', 5000);
 
-        if ($user->isAgent()) {
-            return back()->with('error', 'You are already an Agent.');
-        }
+        $error = \Illuminate\Support\Facades\DB::transaction(function () use ($user, $fee) {
+            $lockedUser = \App\Models\User::where('id', $user->id)->lockForUpdate()->firstOrFail();
+            if ($lockedUser->isAgent()) {
+                return 'You are already an Agent.';
+            }
 
-        $wallet = $user->wallet;
-        if (!$wallet) {
-            return back()->with('error', 'Wallet not found.');
-        }
+            $lockedWallet = \App\Models\Wallet::where('user_id', $lockedUser->id)->lockForUpdate()->first();
+            if (!$lockedWallet) {
+                return 'Wallet not found.';
+            }
 
-        $fee = (float) AppSetting::get('agent_upgrade_fee', 5000);
+            if ((float) $lockedWallet->balance < $fee) {
+                return 'Insufficient wallet balance for agent upgrade.';
+            }
 
-        if ($wallet->balance < $fee) {
-            return back()->with('error', 'Insufficient wallet balance for agent upgrade.');
-        }
+            $lockedWallet->debit($fee, 'Agent status upgrade fee', 'AGT-UPG-' . strtoupper(uniqid()));
+            $lockedUser->update(['user_type' => 'agent']);
 
-        \Illuminate\Support\Facades\DB::transaction(function () use ($wallet, $fee, $user) {
-            // Debit wallet
-            $wallet->debit($fee, 'Agent status upgrade fee', 'AGT-UPG-' . strtoupper(uniqid()));
-
-            // Update user_type
-            $user->update(['user_type' => 'agent']);
+            return null;
         });
+
+        if ($error !== null) {
+            return back()->with('error', $error);
+        }
 
         return redirect()->route('settings', ['tab' => 'profile'])
             ->with('success', 'Congratulations! Your account has been upgraded to Agent.');

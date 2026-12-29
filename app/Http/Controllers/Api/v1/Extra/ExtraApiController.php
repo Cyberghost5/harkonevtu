@@ -944,27 +944,37 @@ class ExtraApiController extends Controller
     public function withdrawReferral(Request $request): JsonResponse
     {
         $user          = auth()->user();
-        $refBalance    = (float) ($user->wallet->referral_balance ?? 0);
         $minWithdrawal = (float) AppSetting::get('referral_min_withdrawal', 500);
+        $withdrawn     = 0.0;
 
-        if ($refBalance <= 0 || $refBalance < $minWithdrawal) {
+        $error = DB::transaction(function () use ($user, $minWithdrawal, &$withdrawn) {
+            $wallet     = \App\Models\Wallet::where('user_id', $user->id)->lockForUpdate()->first();
+            $refBalance = (float) ($wallet?->referral_balance ?? 0);
+
+            if ($refBalance <= 0 || $refBalance < $minWithdrawal) {
+                return "Minimum referral withdrawal amount is ₦" . number_format($minWithdrawal, 2) . ". Your current referral balance is ₦" . number_format($refBalance, 2) . ".";
+            }
+
+            $wallet->withdrawReferral($refBalance);
+            $withdrawn = $refBalance;
+
+            return null;
+        });
+
+        if ($error !== null) {
             return response()->json([
                 'status'  => false,
-                'message' => "Minimum referral withdrawal amount is ₦" . number_format($minWithdrawal, 2) . ". Your current referral balance is ₦" . number_format($refBalance, 2) . ".",
+                'message' => $error,
             ], 422);
         }
-
-        DB::transaction(function () use ($user, $refBalance) {
-            $user->wallet->withdrawReferral($refBalance);
-        });
 
         $freshWallet = $user->fresh()->wallet;
 
         return response()->json([
             'status'  => true,
-            'message' => "₦" . number_format($refBalance, 2) . " moved from referral balance to main wallet successfully.",
+            'message' => "₦" . number_format($withdrawn, 2) . " moved from referral balance to main wallet successfully.",
             'data'    => [
-                'amount_transferred' => $refBalance,
+                'amount_transferred' => $withdrawn,
                 'main_balance'       => (float) $freshWallet->balance,
                 'referral_balance'   => (float) $freshWallet->referral_balance,
             ],
@@ -1109,25 +1119,38 @@ class ExtraApiController extends Controller
         }
 
         if ($fee > 0) {
+            $insufficient = DB::transaction(function () use ($user, $fee, $request, $reference) {
+                $lockedWallet = \App\Models\Wallet::where('user_id', $user->id)->lockForUpdate()->first();
+                if (!$lockedWallet || (float) $lockedWallet->balance < $fee) {
+                    return true;
+                }
 
-            DB::transaction(function () use ($user, $wallet, $fee, $request, $reference) {
-                $before = $wallet->balance;
-                $wallet->decrement('balance', $fee);
-                $wallet->increment('total_spent', $fee);
+                $before = $lockedWallet->balance;
+                $lockedWallet->decrement('balance', $fee);
+                $lockedWallet->increment('total_spent', $fee);
 
                 WalletTransaction::create([
                     'user_id'        => $user->id,
-                    'wallet_id'      => $wallet->id,
+                    'wallet_id'      => $lockedWallet->id,
                     'type'           => 'debit',
                     'amount'         => $fee,
                     'balance_before' => $before,
-                    'balance_after'  => $wallet->balance,
+                    'balance_after'  => $lockedWallet->balance,
                     'description'    => 'KYC Verification Fee (' . strtoupper($request->id_type) . ')',
                     'reference'      => $reference,
                     'status'         => 'success',
                     'metadata'       => ['service' => 'kyc_verification', 'id_type' => $request->id_type],
                 ]);
+
+                return false;
             });
+
+            if ($insufficient) {
+                return response()->json([
+                    'status'  => false,
+                    'message' => 'Insufficient wallet balance. You need ₦' . number_format($fee, 2) . ' in your account to verify your KYC.'
+                ], 422);
+            }
         }
 
         // Delegate identity verification to unified KycService (PayScribe or QoreID)

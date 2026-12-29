@@ -190,7 +190,7 @@ Route::middleware(['auth', 'ensure.verified', 'ensure.pin', 'ensure.not_locked']
 
     // ── Referral ──────────────────────────────────────────────────────────────
     Route::get('/referral',           [ReferralController::class, 'index'])->name('referral');
-    Route::post('/referral/withdraw', [ReferralController::class, 'withdraw'])->name('referral.withdraw');
+    Route::post('/referral/withdraw', [ReferralController::class, 'withdraw'])->middleware('throttle:purchase')->name('referral.withdraw');
 
     // ── Pricing ───────────────────────────────────────────────────────────────
     Route::get('/pricing', [PricingController::class, 'index'])->name('pricing');

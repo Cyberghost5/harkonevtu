@@ -1770,10 +1770,23 @@ class WalletFundingController extends Controller implements HasMiddleware
 
     /**
      * VTpass webhook - handle real-time status notifications for VTpass transactions.
+     * Verifies authoritative status with VTpass /api/requery before updating or refunding.
      */
     public function vtpassWebhook(Request $request): \Illuminate\Http\JsonResponse
     {
         $payload = $request->all();
+
+        if (AppSetting::get('vtpass_status', '1') === '0') {
+            return response()->json(['status' => 'disabled', 'message' => 'VTpass gateway is disabled.'], 403);
+        }
+
+        $apiKey    = config('services.vtpass.api_key') ?: AppSetting::get('vtpass_api_key');
+        $secretKey = config('services.vtpass.secret_key') ?: AppSetting::get('vtpass_secret_key');
+        $baseUrl   = rtrim((string) (config('services.vtpass.base_url') ?: AppSetting::get('vtpass_base_url', 'https://vtpass.com')), '/');
+
+        if (empty($apiKey) || empty($secretKey)) {
+            return response()->json(['status' => 'unauthorized', 'message' => 'VTpass credentials are not configured.'], 401);
+        }
 
         // Extract Request ID / Transaction ID from VTpass webhook format
         $requestId = $request->input('requestId')
@@ -1785,12 +1798,10 @@ class WalletFundingController extends Controller implements HasMiddleware
             ?? $request->input('data.request_id')
             ?? null;
 
-        // Find corresponding ServiceTransaction
         $serviceTxn = $requestId ? ServiceTransaction::where('api_reference', $requestId)
             ->orWhere('reference', $requestId)
             ->first() : null;
 
-        // Record API Log for audit FIRST so all hits are logged unconditionally
         ApiLog::record([
             'user_id'     => $serviceTxn?->user_id,
             'service'     => 'webhook',
@@ -1799,7 +1810,7 @@ class WalletFundingController extends Controller implements HasMiddleware
             'endpoint'    => route('webhook.vtpass'),
             'method'      => 'POST',
             'payload'     => $payload,
-            'response'    => ['status' => $requestId ? 'Webhook received and processed' : 'Ignored: No request ID in payload'],
+            'response'    => ['status' => $requestId ? 'VTpass webhook received; awaiting requery' : 'Ignored: No request ID in payload'],
             'http_status' => $requestId ? 200 : 400,
             'duration_ms' => 0,
             'success'     => (bool) $requestId,
@@ -1809,65 +1820,108 @@ class WalletFundingController extends Controller implements HasMiddleware
             return response()->json(['status' => 'ignored', 'message' => 'No request ID present in payload.'], 400);
         }
 
-        // Extract status
-        $code = (string) ($request->input('code') ?? '');
-        $txnStatus = strtolower((string) ($request->input('content.transactions.status') ?? ''));
-
-        $isSuccessful = ($code === '000' || in_array($txnStatus, ['delivered', 'successful', 'success'], true));
-        $isFailed = (in_array($code, ['016', '084', '089', '091'], true) || in_array($txnStatus, ['failed', 'cancelled', 'reversed'], true));
-
         if (!$serviceTxn) {
             return response()->json(['status' => 'ok', 'message' => 'Transaction not found or non-service event logged.']);
         }
 
+        // Always verify authoritative transaction status directly against VTpass /api/requery
+        $lookupId  = $serviceTxn->api_reference ?: $serviceTxn->reference;
+        $startTime = hrtime(true);
+        try {
+            $requeryResp = Http::withHeaders([
+                'api-key'    => (string) $apiKey,
+                'secret-key' => (string) $secretKey,
+            ])->timeout(15)->post("{$baseUrl}/api/requery", [
+                'request_id' => $lookupId,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('VTpass webhook requery error', ['reference' => $lookupId, 'error' => $e->getMessage()]);
+            return response()->json(['status' => 'error', 'message' => 'Unable to verify VTpass transaction status.'], 502);
+        }
+        $durationMs = (int) round((hrtime(true) - $startTime) / 1e6);
+        $vJson      = $requeryResp->json() ?? [];
+        $vCode      = (string) ($vJson['code'] ?? '');
+        $vTxnStatus = strtolower((string) ($vJson['content']['transactions']['status'] ?? ''));
+
+        $isSuccessful = $requeryResp->successful() && ($vCode === '000' || in_array($vTxnStatus, ['delivered', 'successful', 'success'], true));
+        $isFailed     = $requeryResp->successful() && (in_array($vCode, ['016', '019', '084', '089', '091'], true) || in_array($vTxnStatus, ['failed', 'cancelled', 'reversed'], true));
+
+        ApiLog::record([
+            'user_id'     => $serviceTxn->user_id,
+            'service'     => 'webhook_verify',
+            'provider'    => 'vtpass',
+            'reference'   => $lookupId,
+            'endpoint'    => "{$baseUrl}/api/requery",
+            'method'      => 'POST',
+            'payload'     => ['request_id' => $lookupId],
+            'response'    => $vJson ?: ['raw' => $requeryResp->body()],
+            'http_status' => $requeryResp->status(),
+            'duration_ms' => $durationMs,
+            'success'     => $isSuccessful || $isFailed,
+        ]);
+
         if ($isSuccessful) {
-            if ($serviceTxn->status !== 'success') {
-                $serviceTxn->update([
-                    'status' => 'success',
-                    'api_response' => array_merge($serviceTxn->api_response ?? [], ['webhook' => $payload]),
-                ]);
+            DB::transaction(function () use ($serviceTxn, $payload, $vJson) {
+                $lockedTxn = ServiceTransaction::where('id', $serviceTxn->id)->lockForUpdate()->first();
+                if ($lockedTxn && $lockedTxn->status === 'pending') {
+                    $lockedTxn->update([
+                        'status'       => 'success',
+                        'api_response' => array_merge($lockedTxn->api_response ?? [], ['webhook' => $payload, 'requery' => $vJson]),
+                    ]);
+                }
+            });
 
-                // Send push notification to user
+            if ($serviceTxn->fresh()?->status === 'success') {
                 $formattedService = match($serviceTxn->service_type) {
-                    'epin' => 'Exam Pin',
+                    'epin'  => 'Exam Pin',
                     'cable' => 'Cable TV',
-                    default => ucfirst($serviceTxn->service_type)
+                    default => ucfirst($serviceTxn->service_type),
                 };
-                $title = $formattedService . ' Purchase Successful';
-                $message = "Your purchase of {$formattedService} (₦" . number_format((float) $serviceTxn->amount, 2) . ") for {$serviceTxn->recipient} was completed successfully.";
-
                 try {
-                    \App\Services\OneSignalService::sendNotificationToUser((string) $serviceTxn->user_id, $title, $message);
-                } catch (\Throwable $e) {}
+                    \App\Services\OneSignalService::sendNotificationToUser(
+                        (string) $serviceTxn->user_id,
+                        $formattedService . ' Purchase Successful',
+                        "Your purchase of {$formattedService} (₦" . number_format((float) $serviceTxn->amount, 2) . ") for {$serviceTxn->recipient} was completed successfully."
+                    );
+                } catch (\Throwable) {}
             }
         } elseif ($isFailed) {
-            if ($serviceTxn->status !== 'failed' && $serviceTxn->status !== 'refunded') {
-                DB::transaction(function () use ($serviceTxn, $payload) {
-                    $serviceTxn->update([
-                        'status' => 'refunded',
-                        'api_response' => array_merge($serviceTxn->api_response ?? [], ['webhook' => $payload]),
-                    ]);
+            $refundedNow = false;
+            DB::transaction(function () use ($serviceTxn, $payload, $vJson, &$refundedNow) {
+                $lockedTxn = ServiceTransaction::where('id', $serviceTxn->id)->lockForUpdate()->first();
+                // Only pending transactions may transition to refunded via webhook — never claw back a delivered order
+                if (!$lockedTxn || $lockedTxn->status !== 'pending') {
+                    return;
+                }
 
-                    $user = $serviceTxn->user;
-                    if ($user && $user->wallet) {
-                        $refundRef = 'REF_' . $serviceTxn->reference;
-                        if (!WalletTransaction::where('reference', $refundRef)->exists()) {
-                            $user->wallet->credit(
-                                (float) $serviceTxn->amount,
-                                'Refund for failed ' . ucfirst($serviceTxn->service_type) . ' purchase (' . $serviceTxn->recipient . ')',
-                                $refundRef,
-                                ['type' => 'refund', 'service_transaction_id' => $serviceTxn->id]
-                            );
-                        }
+                $lockedTxn->update([
+                    'status'       => 'refunded',
+                    'api_response' => array_merge($lockedTxn->api_response ?? [], ['webhook' => $payload, 'requery' => $vJson]),
+                ]);
+
+                $wallet = Wallet::where('user_id', $lockedTxn->user_id)->lockForUpdate()->first();
+                if ($wallet) {
+                    $refundRef = 'REF_' . $lockedTxn->reference;
+                    if (!WalletTransaction::where('reference', $refundRef)->lockForUpdate()->exists()) {
+                        $wallet->credit(
+                            (float) $lockedTxn->amount,
+                            'Refund for failed ' . ucfirst($lockedTxn->service_type) . ' purchase (' . $lockedTxn->recipient . ')',
+                            $refundRef,
+                            ['type' => 'refund', 'service_transaction_id' => $lockedTxn->id]
+                        );
+                        $refundedNow = true;
                     }
-                });
+                }
+            });
 
-                // Send push notification for refund
-                $title = 'Transaction Refunded';
-                $message = "Your failed transaction of ₦" . number_format((float) $serviceTxn->amount, 2) . " for " . $serviceTxn->recipient . " has been refunded to your wallet.";
+            if ($refundedNow) {
                 try {
-                    \App\Services\OneSignalService::sendNotificationToUser((string) $serviceTxn->user_id, $title, $message);
-                } catch (\Throwable $e) {}
+                    \App\Services\OneSignalService::sendNotificationToUser(
+                        (string) $serviceTxn->user_id,
+                        'Transaction Refunded',
+                        "Your failed transaction of ₦" . number_format((float) $serviceTxn->amount, 2) . " for " . $serviceTxn->recipient . " has been refunded to your wallet."
+                    );
+                } catch (\Throwable) {}
             }
         }
 
@@ -1876,6 +1930,14 @@ class WalletFundingController extends Controller implements HasMiddleware
 
     public function smeplugWebhook(Request $request): \Illuminate\Http\JsonResponse
     {
+        if (AppSetting::get('smeplug_status', '1') === '0') {
+            return response()->json(['status' => 'disabled', 'message' => 'SME Plug gateway is disabled.'], 403);
+        }
+
+        if (empty(\App\Services\SmeplugService::getApiKey())) {
+            return response()->json(['status' => 'unauthorized', 'message' => 'SME Plug credentials are not configured.'], 401);
+        }
+
         $payload = $request->all();
         /** @var \App\Services\SmeplugService $service */
         $service = app(\App\Services\SmeplugService::class);

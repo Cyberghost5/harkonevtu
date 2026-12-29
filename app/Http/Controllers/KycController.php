@@ -87,24 +87,37 @@ class KycController extends Controller
         }
 
         if ($fee > 0) {
+            $insufficient = DB::transaction(function () use ($user, $fee, $request, $reference) {
+                $lockedWallet = \App\Models\Wallet::where('user_id', $user->id)->lockForUpdate()->first();
+                if (!$lockedWallet || (float) $lockedWallet->balance < $fee) {
+                    return true;
+                }
 
-            DB::transaction(function () use ($user, $wallet, $fee, $request, $reference) {
-                $before = $wallet->balance;
-                $wallet->decrement('balance', $fee);
-                $wallet->increment('total_spent', $fee);
+                $before = $lockedWallet->balance;
+                $lockedWallet->decrement('balance', $fee);
+                $lockedWallet->increment('total_spent', $fee);
 
                 WalletTransaction::create([
                     'user_id'        => $user->id,
-                    'wallet_id'      => $wallet->id,
+                    'wallet_id'      => $lockedWallet->id,
                     'type'           => 'debit',
                     'amount'         => $fee,
                     'balance_before' => $before,
-                    'balance_after'  => $wallet->balance,
+                    'balance_after'  => $lockedWallet->balance,
                     'description'    => 'KYC Verification Fee (' . strtoupper($request->id_type) . ')',
                     'reference'      => $reference,
                     'status'         => 'success',
                 ]);
+
+                return false;
             });
+
+            if ($insufficient) {
+                return response()->json([
+                    'status'  => false,
+                    'message' => 'Insufficient wallet balance. You need ₦' . number_format($fee, 2) . ' in your account to verify your KYC.'
+                ], 422);
+            }
         }
 
         // Delegate identity verification to unified KycService (PayScribe or QoreID)

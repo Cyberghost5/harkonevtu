@@ -137,8 +137,9 @@ class AuthController extends Controller
         $emailVerificationRequired = AppSetting::get('email_verification', '1') === '1';
 
         if ($emailVerificationRequired) {
-            $emailOtp = (string) rand(100000, 999999);
+            $emailOtp = (string) random_int(100000, 999999);
             Cache::put('api_email_otp_' . $user->id, $emailOtp, now()->addMinutes(15));
+            Cache::forget('api_otp_attempts_' . $user->id);
             
             try {
                 Mail::to($user->email)->send(new VerifyEmailOtpMail($user, $emailOtp));
@@ -146,7 +147,7 @@ class AuthController extends Controller
                 Log::error('[API Register Email Error] ' . $e->getMessage());
             }
 
-            Log::info('[API Register OTP] User ID: ' . $user->id . ' | Email: ' . $user->email . ' | OTP: ' . $emailOtp);
+            Log::info('[API Register OTP] Verification code dispatched', ['user_id' => $user->id]);
 
             return $this->jsonResponse(true, 'Registration successful. A 6-digit verification code has been sent to your email address.', [
                 'user_id'                     => $user->id,
@@ -218,31 +219,44 @@ class AuthController extends Controller
 
         $matched = false;
 
-        if ($cachedEmailOtp && trim((string)$cachedEmailOtp) === $submittedOtp) {
+        if ($cachedEmailOtp && hash_equals(trim((string) $cachedEmailOtp), $submittedOtp)) {
             $matched = true;
             Cache::forget($emailOtpKey);
         }
 
-        if ($cachedLoginOtp && trim((string)$cachedLoginOtp) === $submittedOtp) {
+        if ($cachedLoginOtp && hash_equals(trim((string) $cachedLoginOtp), $submittedOtp)) {
             $matched = true;
             Cache::forget($loginOtpKey);
         }
 
-        if ($cachedPhoneOtp && trim((string)$cachedPhoneOtp) === $submittedOtp) {
+        if ($cachedPhoneOtp && hash_equals(trim((string) $cachedPhoneOtp), $submittedOtp)) {
             $matched = true;
             Cache::forget($phoneOtpKey);
             $user->phone_verified_at = now();
         }
 
-        if ($cachedWebLoginOtp && trim((string)$cachedWebLoginOtp) === $submittedOtp) {
+        if ($cachedWebLoginOtp && hash_equals(trim((string) $cachedWebLoginOtp), $submittedOtp)) {
             $matched = true;
             Cache::forget($webLoginOtpKey);
         }
 
+        $attemptKey = 'api_otp_attempts_' . $user->id;
         if (!$matched) {
-            Log::warning("[API OTP Verify Failed] User ID: {$user->id} | Input OTP: {$submittedOtp} | CachedEmail: {$cachedEmailOtp} | CachedLogin: {$cachedLoginOtp} | CachedPhone: {$cachedPhoneOtp}");
+            $attempts = ((int) Cache::get($attemptKey, 0)) + 1;
+            if ($attempts >= 5) {
+                Cache::forget($emailOtpKey);
+                Cache::forget($loginOtpKey);
+                Cache::forget($phoneOtpKey);
+                Cache::forget($webLoginOtpKey);
+                Cache::forget($attemptKey);
+                Log::warning('[API OTP Locked] Active OTP invalidated after repeated failures', ['user_id' => $user->id]);
+                return $this->jsonResponse(false, 'Too many invalid verification attempts. Please request a new code.', null, 429);
+            }
+            Cache::put($attemptKey, $attempts, now()->addMinutes(15));
+            Log::warning('[API OTP Verify Failed]', ['user_id' => $user->id, 'attempts' => $attempts]);
             return $this->jsonResponse(false, 'Invalid or expired verification code.', null, 400);
         }
+        Cache::forget($attemptKey);
 
         // Mark email as verified if unverified
         if (!$user->hasVerifiedEmail()) {
@@ -316,8 +330,9 @@ class AuthController extends Controller
             return $this->jsonResponse(false, 'Your email address is already verified.', null, 400);
         }
 
-        $emailOtp = (string) rand(100000, 999999);
+        $emailOtp = (string) random_int(100000, 999999);
         Cache::put('api_email_otp_' . $user->id, $emailOtp, now()->addMinutes(15));
+        Cache::forget('api_otp_attempts_' . $user->id);
 
         try {
             Mail::to($user->email)->send(new VerifyEmailOtpMail($user, $emailOtp));
@@ -325,7 +340,7 @@ class AuthController extends Controller
             Log::error('[API Resend Email Error] ' . $e->getMessage());
         }
 
-        Log::info('[API Resend OTP] User ID: ' . $user->id . ' | Email: ' . $user->email . ' | OTP: ' . $emailOtp);
+        Log::info('[API Resend OTP] Verification code dispatched', ['user_id' => $user->id]);
 
         return $this->jsonResponse(true, 'A new 6-digit verification code has been sent to your email address.');
     }
@@ -377,14 +392,15 @@ class AuthController extends Controller
         if ($emailVerificationRequired && !$user->hasVerifiedEmail()) {
             $emailOtp = Cache::get('api_email_otp_' . $user->id);
             if (!$emailOtp) {
-                $emailOtp = (string) rand(100000, 999999);
+                $emailOtp = (string) random_int(100000, 999999);
                 Cache::put('api_email_otp_' . $user->id, $emailOtp, now()->addMinutes(15));
+                Cache::forget('api_otp_attempts_' . $user->id);
                 try {
                     Mail::to($user->email)->send(new VerifyEmailOtpMail($user, $emailOtp));
                 } catch (\Exception $e) {
                     Log::error('[API Login Mail Error] ' . $e->getMessage());
                 }
-                Log::info('[API Login Unverified OTP] User ID: ' . $user->id . ' | Email: ' . $user->email . ' | OTP: ' . $emailOtp);
+                Log::info('[API Login Unverified OTP] Verification code dispatched', ['user_id' => $user->id]);
             }
 
             return $this->jsonResponse(false, 'Email verification required. Please verify your email address to continue.', [
@@ -398,9 +414,10 @@ class AuthController extends Controller
         $otpRequired = AppSetting::get('otp_verification', '0') === '1';
 
         if ($otpRequired) {
-            $otp = (string) rand(100000, 999999);
+            $otp = (string) random_int(100000, 999999);
             cache()->put('api_login_otp_' . $user->id, $otp, now()->addMinutes(10));
-            Log::info('[API Login SMS OTP] User ID: ' . $user->id . ' | Phone: ' . $user->phone . ' | OTP: ' . $otp);
+            Cache::forget('api_otp_attempts_' . $user->id);
+            Log::info('[API Login SMS OTP] Login verification code dispatched', ['user_id' => $user->id]);
 
             // Send OTP via SMS
             $message = "Your " . AppSetting::get('site_name', 'PayPulse') . " login verification code is: " . $otp;
@@ -480,9 +497,10 @@ class AuthController extends Controller
             return $this->jsonResponse(false, 'User account not found.', null, 404);
         }
 
-        $otp = (string) rand(100000, 999999);
+        $otp = (string) random_int(100000, 999999);
         cache()->put('api_login_otp_' . $user->id, $otp, now()->addMinutes(10));
-        Log::info('[API Resend SMS OTP] User ID: ' . $user->id . ' | Phone: ' . $user->phone . ' | OTP: ' . $otp);
+        Cache::forget('api_otp_attempts_' . $user->id);
+        Log::info('[API Resend SMS OTP] Login verification code dispatched', ['user_id' => $user->id]);
 
         $message = "Your " . AppSetting::get('site_name', 'PayPulse') . " login verification code is: " . $otp;
         TermiiService::sendSms($user->phone, $message);
@@ -579,20 +597,14 @@ class AuthController extends Controller
         }
 
         $validator = Validator::make($request->all(), [
-            'id_token'     => ['nullable', 'string'],
-            'access_token' => ['nullable', 'string'],
-            'email'        => ['required_without_all:id_token,access_token', 'nullable', 'email'],
-            'google_id'    => ['required_without_all:id_token,access_token', 'nullable', 'string'],
-            'name'         => ['nullable', 'string'],
+            'id_token'     => ['required_without:access_token', 'nullable', 'string'],
+            'access_token' => ['required_without:id_token', 'nullable', 'string'],
+            'device_name'  => ['nullable', 'string', 'max:100'],
         ]);
 
         if ($validator->fails()) {
-            return $this->jsonResponse(false, 'Validation failed.', null, 422, $validator->errors());
+            return $this->jsonResponse(false, 'A valid Google id_token or access_token is required.', null, 422, $validator->errors());
         }
-
-        $email = $request->input('email');
-        $googleId = $request->input('google_id');
-        $name = $request->input('name');
 
         // Dynamically set Socialite config from AppSetting if present
         $clientId     = AppSetting::get('google_client_id') ?: config('services.google.client_id');
@@ -604,67 +616,74 @@ class AuthController extends Controller
             config(['services.google.client_secret' => $clientSecret]);
         }
 
+        $email         = null;
+        $googleId      = null;
+        $name          = $request->input('name');
+        $emailVerified = false;
+
         if ($request->filled('id_token')) {
             try {
-                $verifyResponse = \Illuminate\Support\Facades\Http::get('https://oauth2.googleapis.com/tokeninfo', [
-                    'id_token' => $request->input('id_token'),
-                ]);
+                $verifyResponse = \Illuminate\Support\Facades\Http::timeout(10)
+                    ->get('https://oauth2.googleapis.com/tokeninfo', [
+                        'id_token' => $request->input('id_token'),
+                    ]);
 
-                if ($verifyResponse->successful()) {
-                    $tokenData = $verifyResponse->json();
-                    $email = $tokenData['email'] ?? $email;
-                    $googleId = $tokenData['sub'] ?? $googleId;
-                    $name = $tokenData['name'] ?? $name;
-                } elseif (!$email || !$googleId) {
-                    return $this->jsonResponse(false, 'Invalid Google ID token.', null, 401);
+                if (!$verifyResponse->successful()) {
+                    return $this->jsonResponse(false, 'Invalid or expired Google ID token.', null, 401);
                 }
-            } catch (\Exception $e) {
+
+                $tokenData     = $verifyResponse->json() ?? [];
+                $email         = $tokenData['email'] ?? null;
+                $googleId      = $tokenData['sub'] ?? null;
+                $name          = $tokenData['name'] ?? $name;
+                $emailVerified = filter_var($tokenData['email_verified'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            } catch (\Throwable $e) {
                 Log::error('Google ID Token verification exception: ' . $e->getMessage());
-                if (!$email || !$googleId) {
-                    return $this->jsonResponse(false, 'Unable to verify Google token with Google servers.', null, 500);
-                }
+                return $this->jsonResponse(false, 'Unable to verify Google token with Google servers.', null, 401);
             }
         } elseif ($request->filled('access_token')) {
             try {
-                // Verify directly with Google userinfo endpoint (reliable for OAuth access tokens)
                 $userInfoResponse = \Illuminate\Support\Facades\Http::withToken($request->input('access_token'))
+                    ->timeout(10)
                     ->get('https://www.googleapis.com/oauth2/v3/userinfo');
 
-                if ($userInfoResponse->successful()) {
-                    $userInfo = $userInfoResponse->json();
-                    $email    = $userInfo['email'] ?? $email;
-                    $googleId = $userInfo['sub'] ?? $googleId;
-                    $name     = $userInfo['name'] ?? $name;
-                } else {
-                    // Fallback to Socialite if configured
-                    $socialiteUser = \Laravel\Socialite\Facades\Socialite::driver('google')->userFromToken($request->input('access_token'));
-                    if ($socialiteUser) {
-                        $email = $socialiteUser->getEmail();
-                        $googleId = $socialiteUser->getId();
-                        $name = $socialiteUser->getName() ?? $name;
-                    }
+                if (!$userInfoResponse->successful()) {
+                    return $this->jsonResponse(false, 'Invalid or expired Google access token.', null, 401);
                 }
-            } catch (\Exception $e) {
+
+                $userInfo      = $userInfoResponse->json() ?? [];
+                $email         = $userInfo['email'] ?? null;
+                $googleId      = $userInfo['sub'] ?? null;
+                $name          = $userInfo['name'] ?? $name;
+                $emailVerified = filter_var($userInfo['email_verified'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            } catch (\Throwable $e) {
                 Log::error('Google Access Token verification exception: ' . $e->getMessage());
-                if (!$email || !$googleId) {
-                    return $this->jsonResponse(false, 'Invalid Google access token.', null, 401);
-                }
+                return $this->jsonResponse(false, 'Unable to verify Google access token.', null, 401);
             }
         }
 
-        if (empty($email) || empty($googleId)) {
-            return $this->jsonResponse(false, 'Google email and Google ID are required.', null, 422);
+        if (empty($email) || empty($googleId) || !$emailVerified) {
+            return $this->jsonResponse(false, 'Verified Google email and Google ID are required.', null, 401);
         }
 
-        $user = User::where('google_id', $googleId)
-            ->orWhere('email', $email)
-            ->first();
+        $user = User::where('google_id', $googleId)->first()
+            ?? User::where('email', $email)->first();
 
         $isNewUser = false;
         if ($user) {
+            // Never allow a different Google identity to silently take over an already-bound account
+            if (!empty($user->google_id) && $user->google_id !== (string) $googleId) {
+                return $this->jsonResponse(false, 'This email is already linked to a different Google account.', null, 401);
+            }
+
+            // Never allow privileged admin accounts to be linked/signed in via mobile Google OAuth email lookup
+            if ($user->isAdmin() && empty($user->google_id)) {
+                return $this->jsonResponse(false, 'Administrator accounts must sign in with password.', null, 403);
+            }
+
             $dirty = false;
             if (!$user->google_id) {
-                $user->google_id = $googleId;
+                $user->google_id = (string) $googleId;
                 $dirty = true;
             }
             if (empty($user->referral_code)) {

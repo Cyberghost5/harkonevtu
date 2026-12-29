@@ -115,8 +115,16 @@ class VerificationController extends Controller
 
         $user   = auth()->user();
         $stored = Cache::get('phone_otp_' . $user->id);
+        $attemptKey = 'phone_otp_attempts_' . $user->id;
 
-        if (!$stored || $stored !== $request->otp) {
+        if (!$stored || !hash_equals((string) $stored, (string) $request->otp)) {
+            $attempts = ((int) Cache::get($attemptKey, 0)) + 1;
+            if ($attempts >= 5) {
+                Cache::forget('phone_otp_' . $user->id);
+                Cache::forget($attemptKey);
+                return back()->withErrors(['otp' => 'Too many incorrect OTP attempts. Please request a new verification code.']);
+            }
+            Cache::put($attemptKey, $attempts, now()->addMinutes(10));
             return back()->withErrors(['otp' => 'Invalid or expired OTP. Please try again.']);
         }
 
@@ -124,6 +132,7 @@ class VerificationController extends Controller
         $user->save();
 
         Cache::forget('phone_otp_' . $user->id);
+        Cache::forget($attemptKey);
 
         return redirect()->route('dashboard')
             ->with('success', 'Phone number verified successfully!');
@@ -137,9 +146,10 @@ class VerificationController extends Controller
 
         // Store OTP in cache for 10 minutes
         Cache::put('phone_otp_' . $user->id, $otp, now()->addMinutes(10));
+        Cache::forget('phone_otp_attempts_' . $user->id);
 
         // Always log the OTP locally for reference/fallback
-        Log::info('[PayPulse OTP] Phone: ' . $user->phone . ' | OTP: ' . $otp);
+        Log::info('[PayPulse OTP] Phone OTP dispatched', ['user_id' => $user->id]);
 
         $termiiApiKey = AppSetting::get('termii_api_key');
         $bulkSmsApiKey = AppSetting::get('bulksms_api_key');
@@ -185,7 +195,7 @@ class VerificationController extends Controller
                 ]);
             }
         } else {
-            Log::warning('No SMS API key set (Termii or BulkSMS). Logged OTP: ' . $otp);
+            Log::warning('No SMS API key set (Termii or BulkSMS). Phone OTP could not be delivered via SMS.', ['user_id' => $user->id]);
         }
     }
 }

@@ -90,6 +90,7 @@ class AuthController extends Controller
                 Auth::logout();
                 $otp = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
                 Cache::put('login_otp_' . $user->id, $otp, now()->addMinutes(10));
+                Cache::forget('login_otp_attempts_' . $user->id);
                 session([
                     'login_otp_uid'      => $user->id,
                     'login_otp_remember' => $request->boolean('remember'),
@@ -262,8 +263,16 @@ class AuthController extends Controller
         }
 
         $stored = Cache::get('login_otp_' . $uid);
+        $attemptKey = 'login_otp_attempts_' . $uid;
 
-        if (!$stored || $stored !== $request->input('otp')) {
+        if (!$stored || !hash_equals((string) $stored, (string) $request->input('otp'))) {
+            $attempts = ((int) Cache::get($attemptKey, 0)) + 1;
+            if ($attempts >= 5) {
+                Cache::forget('login_otp_' . $uid);
+                Cache::forget($attemptKey);
+                return back()->withErrors(['otp' => 'Too many incorrect OTP attempts. Please request a new OTP.']);
+            }
+            Cache::put($attemptKey, $attempts, now()->addMinutes(10));
             return back()->withErrors(['otp' => 'Invalid or expired OTP. Please try again.']);
         }
 
@@ -273,6 +282,7 @@ class AuthController extends Controller
         }
 
         Cache::forget('login_otp_' . $uid);
+        Cache::forget($attemptKey);
         $remember = session('login_otp_remember', false);
         session()->forget(['login_otp_uid', 'login_otp_remember']);
 
@@ -312,6 +322,7 @@ class AuthController extends Controller
 
         $otp = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
         Cache::put('login_otp_' . $uid, $otp, now()->addMinutes(10));
+        Cache::forget('login_otp_attempts_' . $uid);
         Cache::put($rateLimitKey, true, 60);
 
         $this->sendLoginOtpEmail($user, $otp);
@@ -331,7 +342,7 @@ class AuthController extends Controller
             Log::warning('[Login OTP] Failed to send email to ' . $user->email . ': ' . $e->getMessage());
         }
 
-        Log::info('[Login OTP] User: ' . $user->email . ' | OTP: ' . $otp);
+        Log::info('[Login OTP] Email dispatched', ['user_id' => $user->id]);
     }
 
     // ─── Logout ───────────────────────────────────────────────────────────────

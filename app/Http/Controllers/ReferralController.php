@@ -43,31 +43,39 @@ class ReferralController extends Controller
 
     public function withdraw(Request $request): RedirectResponse
     {
-        $user            = auth()->user();
-        $referralBalance = (float) ($user->wallet->referral_balance ?? 0);
-        $minWithdrawal   = (float) AppSetting::get('referral_min_withdrawal', 0);
-
-        if ($referralBalance <= 0) {
-            return back()->with('error', 'You have no referral balance to withdraw.');
-        }
-
-        if ($referralBalance < $minWithdrawal) {
-            return back()->with('error',
-                'Minimum withdrawal is ₦' . number_format($minWithdrawal, 2) .
-                '. Your balance is ₦' . number_format($referralBalance, 2) . '.'
-            );
-        }
+        $user          = auth()->user();
+        $minWithdrawal = (float) AppSetting::get('referral_min_withdrawal', 0);
+        $withdrawnAmount = 0.0;
 
         try {
-            DB::transaction(function () use ($user, $referralBalance) {
-                $user->wallet->withdrawReferral($referralBalance);
+            $error = DB::transaction(function () use ($user, $minWithdrawal, &$withdrawnAmount) {
+                $wallet = \App\Models\Wallet::where('user_id', $user->id)->lockForUpdate()->first();
+                $referralBalance = (float) ($wallet?->referral_balance ?? 0);
+
+                if ($referralBalance <= 0) {
+                    return 'You have no referral balance to withdraw.';
+                }
+
+                if ($referralBalance < $minWithdrawal) {
+                    return 'Minimum withdrawal is ₦' . number_format($minWithdrawal, 2) .
+                        '. Your balance is ₦' . number_format($referralBalance, 2) . '.';
+                }
+
+                $wallet->withdrawReferral($referralBalance);
+                $withdrawnAmount = $referralBalance;
+
+                return null;
             });
+
+            if ($error !== null) {
+                return back()->with('error', $error);
+            }
         } catch (\Throwable $e) {
             return back()->with('error', 'Withdrawal failed. Please try again.');
         }
 
         return back()->with('success',
-            '₦' . number_format($referralBalance, 2) . ' has been moved to your main wallet.'
+            '₦' . number_format($withdrawnAmount, 2) . ' has been moved to your main wallet.'
         );
     }
 }

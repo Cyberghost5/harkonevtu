@@ -206,10 +206,17 @@ class GoogleAuthTest extends TestCase
 
     public function test_mobile_api_google_auth_returns_token_and_profile_completion_flags(): void
     {
+        \Illuminate\Support\Facades\Http::fake([
+            'https://oauth2.googleapis.com/tokeninfo*' => \Illuminate\Support\Facades\Http::response([
+                'sub'            => 'mobile-google-999',
+                'email'          => 'mobilegoogle@example.com',
+                'email_verified' => 'true',
+                'name'           => 'Mobile Google User',
+            ], 200),
+        ]);
+
         $response = $this->postJson('/api/v1/auth/google', [
-            'google_id' => 'mobile-google-999',
-            'email'     => 'mobilegoogle@example.com',
-            'name'      => 'Mobile Google User',
+            'id_token' => 'valid-mock-google-id-token',
         ]);
 
         $response->assertStatus(200);
@@ -232,6 +239,43 @@ class GoogleAuthTest extends TestCase
 
         $user = User::where('email', 'mobilegoogle@example.com')->first();
         $this->assertNotNull($user->referral_code);
+    }
+
+    public function test_mobile_api_google_auth_rejects_unsigned_payload_and_forged_tokens(): void
+    {
+        $admin = User::factory()->create([
+            'email'     => 'boss@example.com',
+            'is_admin'  => true,
+            'is_active' => true,
+        ]);
+
+        // 1. Bare email + google_id without id_token or access_token must be rejected (422)
+        $this->postJson('/api/v1/auth/google', [
+            'google_id' => 'spoof-123',
+            'email'     => $admin->email,
+        ])->assertStatus(422);
+
+        // 2. Rejected Google token with spoofed fallback email/google_id must be rejected (401)
+        // 3. Valid token for an admin email without pre-linked google_id must still be blocked (403)
+        \Illuminate\Support\Facades\Http::fake([
+            'https://oauth2.googleapis.com/tokeninfo*' => \Illuminate\Support\Facades\Http::sequence()
+                ->push(['error' => 'invalid_token'], 400)
+                ->push([
+                    'sub'            => 'attacker-sub-777',
+                    'email'          => $admin->email,
+                    'email_verified' => 'true',
+                ], 200),
+        ]);
+
+        $this->postJson('/api/v1/auth/google', [
+            'id_token'  => 'forged-token',
+            'google_id' => 'spoof-123',
+            'email'     => $admin->email,
+        ])->assertStatus(401);
+
+        $this->postJson('/api/v1/auth/google', [
+            'id_token' => 'valid-token-wrong-role',
+        ])->assertStatus(403);
     }
 
     public function test_mobile_api_can_complete_profile(): void
