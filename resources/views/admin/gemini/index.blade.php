@@ -33,10 +33,15 @@
     ];
 @endphp
 
-<div class="h-[calc(100vh-7.5rem)] min-h-[540px] rounded-2xl overflow-hidden flex border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131314] shadow-sm">
+<div class="relative h-[calc(100vh-7.5rem)] min-h-[500px] rounded-2xl overflow-hidden flex border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#131314] shadow-sm">
 
-    {{-- ── Left Gemini History Sidebar ───────────────────────────────────────── --}}
-    <aside id="gemini-sidebar" class="w-64 lg:w-72 flex-shrink-0 flex flex-col bg-[#f0f4f9] dark:bg-[#1e1f20] border-r border-slate-200/80 dark:border-slate-800 transition-all duration-200">
+    {{-- Mobile Backdrop when Sidebar Drawer is Open --}}
+    <div id="gemini-sidebar-backdrop"
+         onclick="closeGeminiSidebar()"
+         class="absolute inset-0 z-20 hidden bg-slate-950/40 backdrop-blur-[1px] md:hidden"></div>
+
+    {{-- ── Left Gemini History Sidebar (Hidden by default on mobile; overlay on toggle) ── --}}
+    <aside id="gemini-sidebar" class="hidden md:flex md:static md:w-64 lg:w-72 flex-shrink-0 flex-col bg-[#f0f4f9] dark:bg-[#1e1f20] border-r border-slate-200/80 dark:border-slate-800 transition-all duration-200">
         <div class="p-3.5">
             <button type="button" onclick="startNewChat()"
                     class="w-full inline-flex items-center gap-2.5 px-4 py-2.5 rounded-full text-sm font-medium bg-[#dde3ea] hover:bg-[#d3dbe5] dark:bg-[#282a2c] dark:hover:bg-[#333537] text-slate-800 dark:text-slate-100 transition-colors">
@@ -57,11 +62,11 @@
                 <svg class="h-3.5 w-3.5 flex-shrink-0 opacity-70" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg>
                 <span class="conv-title flex-1 truncate text-xs">{{ $conv->title }}</span>
                 <button type="button" onclick="event.stopPropagation(); renameConversation({{ $conv->id }})" title="Rename"
-                        class="opacity-0 group-hover:opacity-100 p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition-opacity">
+                        class="md:opacity-0 md:group-hover:opacity-100 p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition-opacity">
                     <svg class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536M9 11l6.232-6.232a2.5 2.5 0 113.536 3.536L12.536 14.5H9V11z"/></svg>
                 </button>
                 <button type="button" onclick="event.stopPropagation(); deleteConversation({{ $conv->id }})" title="Delete"
-                        class="opacity-0 group-hover:opacity-100 p-1 rounded-full hover:bg-red-500/15 text-red-500 transition-opacity">
+                        class="md:opacity-0 md:group-hover:opacity-100 p-1 rounded-full hover:bg-red-500/15 text-red-500 transition-opacity">
                     <svg class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4h6v3"/></svg>
                 </button>
             </div>
@@ -94,13 +99,13 @@
     <section class="flex-1 flex flex-col min-w-0 bg-white dark:bg-[#131314]">
 
         {{-- Top Bar --}}
-        <div class="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-slate-100 dark:border-slate-800/80">
-            <div class="flex items-center gap-3">
+        <div class="flex items-center justify-between gap-2 px-3 sm:px-6 py-2.5 sm:py-3 border-b border-slate-100 dark:border-slate-800/80">
+            <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
                 <button type="button" onclick="toggleGeminiSidebar()" title="Toggle sidebar"
-                        class="p-2 rounded-full text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-[#282a2c] transition-colors">
+                        class="p-2 flex-shrink-0 rounded-full text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-[#282a2c] transition-colors">
                     <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
                 </button>
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
                     <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none">
                         <defs>
                             <linearGradient id="geminiGradMain" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -111,24 +116,24 @@
                         </defs>
                         <path d="M12 2C12 7.52 16.48 12 22 12C16.48 12 12 16.48 12 22C12 16.48 7.52 12 2 12C7.52 12 12 7.52 12 2Z" fill="url(#geminiGradMain)"/>
                     </svg>
-                    <span class="text-lg font-semibold text-slate-800 dark:text-slate-100 tracking-tight">Gemini</span>
+                    <span class="text-base sm:text-lg font-semibold text-slate-800 dark:text-slate-100 tracking-tight">Gemini</span>
                 </div>
                 <select id="gemini-model-select"
-                        class="ml-1 px-3 py-1 rounded-full text-xs font-medium bg-[#f0f4f9] dark:bg-[#1e1f20] text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-slate-700 focus:outline-none cursor-pointer">
+                        class="ml-0.5 sm:ml-1 max-w-[145px] sm:max-w-none truncate px-2.5 sm:px-3 py-1 rounded-full text-xs font-medium bg-[#f0f4f9] dark:bg-[#1e1f20] text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-slate-700 focus:outline-none cursor-pointer">
                     @php $selectedModel = $activeConversation?->model ?: $defaultModel; @endphp
                     @foreach($models as $mKey => $mLabel)
                     <option value="{{ $mKey }}" class="dark:bg-slate-900" {{ $selectedModel === $mKey ? 'selected' : '' }}>{{ $mLabel }}</option>
                     @endforeach
                 </select>
             </div>
-            <span class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
+            <span class="hidden sm:inline-flex flex-shrink-0 items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300">
                 <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
                 Super Admin Read-Only
             </span>
         </div>
 
         {{-- Chat Scroll Area --}}
-        <div id="gemini-chat-scroll" class="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+        <div id="gemini-chat-scroll" class="flex-1 overflow-y-auto px-3 sm:px-6 py-4 sm:py-6">
             <div class="max-w-3xl mx-auto h-full flex flex-col">
 
                 {{-- Welcome Screen --}}
@@ -261,8 +266,36 @@
     }
     scrollChatBottom();
 
+    window.openGeminiSidebar = function() {
+        const sb = document.getElementById('gemini-sidebar');
+        const bd = document.getElementById('gemini-sidebar-backdrop');
+        if (!sb) return;
+        sb.classList.remove('hidden', 'md:hidden');
+        sb.classList.add('flex', 'absolute', 'inset-y-0', 'left-0', 'z-30', 'w-72', 'shadow-2xl');
+        bd?.classList.remove('hidden');
+    };
+
+    window.closeGeminiSidebar = function() {
+        const sb = document.getElementById('gemini-sidebar');
+        const bd = document.getElementById('gemini-sidebar-backdrop');
+        if (!sb) return;
+        sb.classList.add('hidden');
+        sb.classList.remove('flex', 'absolute', 'inset-y-0', 'left-0', 'z-30', 'w-72', 'shadow-2xl');
+        bd?.classList.add('hidden');
+    };
+
     window.toggleGeminiSidebar = function() {
-        document.getElementById('gemini-sidebar').classList.toggle('hidden');
+        const sb = document.getElementById('gemini-sidebar');
+        if (!sb) return;
+        if (window.innerWidth < 768) {
+            if (sb.classList.contains('hidden')) {
+                window.openGeminiSidebar();
+            } else {
+                window.closeGeminiSidebar();
+            }
+        } else {
+            sb.classList.toggle('md:hidden');
+        }
     };
 
     window.startNewChat = function() {
@@ -273,6 +306,7 @@
             el.classList.remove('bg-[#d3e3fd]', 'text-[#041e49]', 'dark:bg-[#004a77]', 'dark:text-[#c2e7ff]', 'font-medium');
             el.classList.add('text-slate-700', 'dark:text-slate-300');
         });
+        if (window.innerWidth < 768) window.closeGeminiSidebar();
         document.getElementById('gemini-prompt-input').focus();
     };
 
@@ -343,10 +377,10 @@
             item.innerHTML =
                 '<svg class="h-3.5 w-3.5 flex-shrink-0 opacity-70" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg>' +
                 '<span class="conv-title flex-1 truncate text-xs"></span>' +
-                '<button type="button" onclick="event.stopPropagation(); renameConversation(' + conv.id + ')" title="Rename" class="opacity-0 group-hover:opacity-100 p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition-opacity">' +
+                '<button type="button" onclick="event.stopPropagation(); renameConversation(' + conv.id + ')" title="Rename" class="md:opacity-0 md:group-hover:opacity-100 p-1 rounded-full hover:bg-black/10 dark:hover:bg-white/10 transition-opacity">' +
                     '<svg class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536M9 11l6.232-6.232a2.5 2.5 0 113.536 3.536L12.536 14.5H9V11z"/></svg>' +
                 '</button>' +
-                '<button type="button" onclick="event.stopPropagation(); deleteConversation(' + conv.id + ')" title="Delete" class="opacity-0 group-hover:opacity-100 p-1 rounded-full hover:bg-red-500/15 text-red-500 transition-opacity">' +
+                '<button type="button" onclick="event.stopPropagation(); deleteConversation(' + conv.id + ')" title="Delete" class="md:opacity-0 md:group-hover:opacity-100 p-1 rounded-full hover:bg-red-500/15 text-red-500 transition-opacity">' +
                     '<svg class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M9 7V4h6v3"/></svg>' +
                 '</button>';
         }
@@ -370,6 +404,7 @@
             data.messages.forEach(m => appendMessage(m.role, m.content, m.tools_used));
         }
         prependOrActivateSidebarItem(data.conversation);
+        if (window.innerWidth < 768) window.closeGeminiSidebar();
     };
 
     window.renameConversation = async function(id) {

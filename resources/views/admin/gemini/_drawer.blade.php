@@ -91,20 +91,28 @@
 </aside>
 
 <style>
-    .gemini-md p { margin-bottom: 0.6rem; line-height: 1.65; }
+    .gemini-md { overflow-wrap: anywhere; }
+    .gemini-md p { margin-bottom: 0.65rem; line-height: 1.68; }
     .gemini-md p:last-child { margin-bottom: 0; }
-    .gemini-md h1, .gemini-md h2, .gemini-md h3 { font-weight: 700; margin: 0.9rem 0 0.45rem; }
-    .gemini-md h1 { font-size: 1.15rem; }
-    .gemini-md h2 { font-size: 1.05rem; }
-    .gemini-md h3 { font-size: 0.95rem; }
+    .gemini-md h1, .gemini-md h2, .gemini-md h3, .gemini-md h4, .gemini-md h5, .gemini-md h6 { font-weight: 700; margin: 1rem 0 0.45rem; line-height: 1.35; }
+    .gemini-md h1 { font-size: 1.2rem; }
+    .gemini-md h2 { font-size: 1.08rem; }
+    .gemini-md h3 { font-size: 0.98rem; }
+    .gemini-md h4 { font-size: 0.93rem; }
+    .gemini-md h5, .gemini-md h6 { font-size: 0.88rem; }
+    .gemini-md hr { border: 0; border-top: 1px solid rgba(148, 163, 184, 0.32); margin: 0.95rem 0; }
+    .gemini-md blockquote { border-left: 3px solid rgba(99, 102, 241, 0.55); padding: 0.25rem 0 0.25rem 0.85rem; margin: 0.65rem 0; color: rgba(100, 116, 139, 1); font-style: italic; }
+    .dark .gemini-md blockquote { color: rgba(148, 163, 184, 1); }
     .gemini-md ul { list-style: disc; padding-left: 1.35rem; margin-bottom: 0.65rem; }
     .gemini-md ol { list-style: decimal; padding-left: 1.35rem; margin-bottom: 0.65rem; }
-    .gemini-md li { margin-bottom: 0.25rem; line-height: 1.55; }
+    .gemini-md li { margin-bottom: 0.28rem; line-height: 1.58; }
     .gemini-md strong { font-weight: 600; }
-    .gemini-md code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.82em; padding: 0.12rem 0.35rem; border-radius: 0.35rem; background: rgba(148, 163, 184, 0.18); }
-    .gemini-md pre { background: #0f172a; color: #e2e8f0; padding: 0.85rem 1rem; border-radius: 0.75rem; overflow-x: auto; margin: 0.65rem 0; font-size: 0.8rem; }
-    .gemini-md pre code { background: transparent; padding: 0; color: inherit; }
-    .gemini-md table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.82rem; display: block; overflow-x: auto; }
+    .gemini-md a { color: #4f46e5; text-decoration: underline; text-underline-offset: 2px; }
+    .dark .gemini-md a { color: #818cf8; }
+    .gemini-md code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.82em; padding: 0.12rem 0.35rem; border-radius: 0.35rem; background: rgba(148, 163, 184, 0.18); word-break: break-word; }
+    .gemini-md pre { background: #0f172a; color: #e2e8f0; padding: 0.85rem 1rem; border-radius: 0.75rem; overflow-x: auto; margin: 0.65rem 0; font-size: 0.8rem; max-width: 100%; }
+    .gemini-md pre code { background: transparent; padding: 0; color: inherit; word-break: normal; }
+    .gemini-md table { width: 100%; max-width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.82rem; display: block; overflow-x: auto; }
     .gemini-md th, .gemini-md td { border: 1px solid rgba(148, 163, 184, 0.28); padding: 0.45rem 0.65rem; text-align: left; white-space: nowrap; }
     .gemini-md th { background: rgba(148, 163, 184, 0.12); font-weight: 600; }
     .gemini-shimmer {
@@ -126,20 +134,50 @@
                 .replace(/'/g, '&#39;');
         }
 
+        function isSafeUrl(url) {
+            const u = String(url || '').trim();
+            return /^https?:\/\//i.test(u) || u.startsWith('/');
+        }
+
         function formatInline(line) {
-            let s = escapeHtml(line);
-            s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
+            const inlineCodes = [];
+            let raw = String(line || '').replace(/`([^`]+)`/g, function(_, code) {
+                const idx = inlineCodes.length;
+                inlineCodes.push('<code>' + escapeHtml(code) + '</code>');
+                return '@@INLINECODE_' + idx + '@@';
+            });
+
+            let s = escapeHtml(raw);
+            s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, function(_, label, url) {
+                if (!isSafeUrl(url)) return label;
+                return '<a href="' + escapeHtml(url.trim()) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
+            });
+            s = s.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
             s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-            s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+            s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+            s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+            s = s.replace(/(^|[^\*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+            s = s.replace(/@@INLINECODE_(\d+)@@/g, function(_, idx) {
+                return inlineCodes[parseInt(idx, 10)] || '';
+            });
             return s;
+        }
+
+        function isHorizontalRule(line) {
+            return /^\s*(?:-{3,}|\*{3,}|_{3,}|={3,}|(?:-\s+){2,}-|(?:\*\s+){2,}\*|(?:_\s+){2,}_)\s*$/.test(line);
         }
 
         function renderMarkdown(md) {
             if (!md) return '';
             const codeBlocks = [];
-            let text = String(md).replace(/\r\n/g, '\n');
+            let text = String(md).replace(/\r\n?/g, '\n');
 
-            text = text.replace(/```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g, function(_, lang, code) {
+            text = text.replace(/^\s*```([a-zA-Z0-9_-]*)[ \t]*\n?([\s\S]*?)```\s*$/gm, function(_, lang, code) {
+                const idx = codeBlocks.length;
+                codeBlocks.push('<pre><code>' + escapeHtml(code.trimEnd()) + '</code></pre>');
+                return '\n@@CODEBLOCK_' + idx + '@@\n';
+            });
+            text = text.replace(/```([a-zA-Z0-9_-]*)[ \t]*\n?([\s\S]*?)```/g, function(_, lang, code) {
                 const idx = codeBlocks.length;
                 codeBlocks.push('<pre><code>' + escapeHtml(code.trimEnd()) + '</code></pre>');
                 return '\n@@CODEBLOCK_' + idx + '@@\n';
@@ -164,13 +202,29 @@
                     continue;
                 }
 
+                // Horizontal rule (---, ----, ***, ___)
+                if (isHorizontalRule(line)) {
+                    out.push('<hr>');
+                    i++;
+                    continue;
+                }
+
+                // Headings (# to ######)
+                const hMatch = line.match(/^\s*(#{1,6})\s+(.+?)\s*#*\s*$/);
+                if (hMatch) {
+                    const lvl = hMatch[1].length;
+                    out.push('<h' + lvl + '>' + formatInline(hMatch[2]) + '</h' + lvl + '>');
+                    i++;
+                    continue;
+                }
+
                 // Markdown table
                 if (line.includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
                     const splitRow = (r) => r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(c => c.trim());
                     const headers = splitRow(line);
                     i += 2;
                     let table = '<table><thead><tr>' + headers.map(h => '<th>' + formatInline(h) + '</th>').join('') + '</tr></thead><tbody>';
-                    while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') {
+                    while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '' && !isHorizontalRule(lines[i])) {
                         const cells = splitRow(lines[i]);
                         table += '<tr>' + cells.map(c => '<td>' + formatInline(c) + '</td>').join('') + '</tr>';
                         i++;
@@ -180,20 +234,22 @@
                     continue;
                 }
 
-                // Headings
-                const hMatch = line.match(/^(#{1,3})\s+(.+)$/);
-                if (hMatch) {
-                    const lvl = hMatch[1].length;
-                    out.push('<h' + lvl + '>' + formatInline(hMatch[2]) + '</h' + lvl + '>');
-                    i++;
+                // Blockquotes (> ...)
+                if (/^\s*>\s?/.test(line)) {
+                    const quoteLines = [];
+                    while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+                        quoteLines.push(formatInline(lines[i].replace(/^\s*>\s?/, '')));
+                        i++;
+                    }
+                    out.push('<blockquote>' + quoteLines.join('<br>') + '</blockquote>');
                     continue;
                 }
 
                 // Unordered list
-                if (/^\s*[-*]\s+/.test(line)) {
+                if (/^\s*[-*+•]\s+/.test(line)) {
                     let ul = '<ul>';
-                    while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
-                        ul += '<li>' + formatInline(lines[i].replace(/^\s*[-*]\s+/, '')) + '</li>';
+                    while (i < lines.length && /^\s*[-*+•]\s+/.test(lines[i]) && !isHorizontalRule(lines[i])) {
+                        ul += '<li>' + formatInline(lines[i].replace(/^\s*[-*+•]\s+/, '')) + '</li>';
                         i++;
                     }
                     ul += '</ul>';
@@ -202,10 +258,10 @@
                 }
 
                 // Ordered list
-                if (/^\s*\d+\.\s+/.test(line)) {
+                if (/^\s*\d+[.)]\s+/.test(line)) {
                     let ol = '<ol>';
-                    while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
-                        ol += '<li>' + formatInline(lines[i].replace(/^\s*\d+\.\s+/, '')) + '</li>';
+                    while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) {
+                        ol += '<li>' + formatInline(lines[i].replace(/^\s*\d+[.)]\s+/, '')) + '</li>';
                         i++;
                     }
                     ol += '</ol>';
@@ -218,9 +274,11 @@
                 while (
                     i < lines.length &&
                     lines[i].trim() !== '' &&
-                    !/^(#{1,3})\s+/.test(lines[i]) &&
-                    !/^\s*[-*]\s+/.test(lines[i]) &&
-                    !/^\s*\d+\.\s+/.test(lines[i]) &&
+                    !isHorizontalRule(lines[i]) &&
+                    !/^\s*(#{1,6})\s+/.test(lines[i]) &&
+                    !/^\s*>\s?/.test(lines[i]) &&
+                    !/^\s*[-*+•]\s+/.test(lines[i]) &&
+                    !/^\s*\d+[.)]\s+/.test(lines[i]) &&
                     !/^@@CODEBLOCK_\d+@@$/.test(lines[i].trim()) &&
                     !(lines[i].includes('|') && i + 1 < lines.length && /^\s*\|?[\s:-]+\|/.test(lines[i + 1]))
                 ) {
