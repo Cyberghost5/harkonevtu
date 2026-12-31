@@ -1,6 +1,6 @@
 @extends('layouts.admin')
 
-@section('title', 'Gemini AI')
+@section('title', ($siteName ?? 'System') . ' AI')
 
 @section('content')
 @php
@@ -79,7 +79,7 @@
             @if(!$isConfigured || !$isEnabled)
             <a href="{{ route('admin.settings.api-keys') }}"
                class="flex items-center justify-between px-3 py-2 rounded-xl text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:border-amber-500/20">
-                <span>{{ !$isEnabled ? 'Gemini Disabled' : 'API Key Needed' }}</span>
+                <span>{{ !$isEnabled ? $siteName . ' AI Disabled' : 'API Key Needed' }}</span>
                 <span class="underline">Configure &rarr;</span>
             </a>
             @else
@@ -116,7 +116,7 @@
                         </defs>
                         <path d="M12 2C12 7.52 16.48 12 22 12C16.48 12 12 16.48 12 22C12 16.48 7.52 12 2 12C7.52 12 12 7.52 12 2Z" fill="url(#geminiGradMain)"/>
                     </svg>
-                    <span class="text-base sm:text-lg font-semibold text-slate-800 dark:text-slate-100 tracking-tight">Gemini</span>
+                    <span class="text-base sm:text-lg font-semibold text-slate-800 dark:text-slate-100 tracking-tight truncate">{{ $siteName }} AI</span>
                 </div>
                 <select id="gemini-model-select"
                         class="ml-0.5 sm:ml-1 max-w-[145px] sm:max-w-none truncate px-2.5 sm:px-3 py-1 rounded-full text-xs font-medium bg-[#f0f4f9] dark:bg-[#1e1f20] text-slate-700 dark:text-slate-200 border border-slate-200/70 dark:border-slate-700 focus:outline-none cursor-pointer">
@@ -214,7 +214,7 @@
                 <div class="flex items-end gap-3 px-4 py-3 rounded-3xl bg-[#f0f4f9] dark:bg-[#1e1f20] border border-transparent focus-within:border-indigo-400/60 transition-colors">
                     <textarea id="gemini-prompt-input"
                               rows="1"
-                              placeholder="Ask Gemini anything about users, revenue, transactions, API logs, or settings..."
+                              placeholder="Ask {{ $siteName }} AI anything about users, revenue, transactions, API logs, or settings..."
                               class="flex-1 resize-none bg-transparent text-sm sm:text-[15px] text-slate-800 dark:text-slate-100 placeholder-slate-400 focus:outline-none max-h-44">{{ $initialPrompt }}</textarea>
                     <button type="button" id="gemini-send-btn" onclick="submitGeminiPrompt()"
                             class="h-9 w-9 flex-shrink-0 rounded-full flex items-center justify-center bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 hover:opacity-90 disabled:opacity-40 transition-opacity">
@@ -222,7 +222,7 @@
                     </button>
                 </div>
                 <p class="mt-2 text-center text-[11px] text-slate-400 dark:text-slate-500">
-                    Gemini operates in read-only mode across live system data. Double-check critical financial reports directly.
+                    {{ $siteName }} AI operates in read-only mode across live system data. Double-check critical financial reports directly.
                 </p>
             </div>
         </div>
@@ -483,7 +483,7 @@
             loader.remove();
 
             if (!res.ok || !data.success) {
-                appendMessage('model', '**Error:** ' + (data.message || 'Failed to get response from Gemini.'), []);
+                appendMessage('model', '**Error:** ' + (data.message || @json('Failed to get response from ' . $siteName . ' AI.')), []);
             } else {
                 activeConversationId = data.conversation.id;
                 prependOrActivateSidebarItem(data.conversation);
@@ -491,7 +491,7 @@
             }
         } catch (err) {
             loader.remove();
-            appendMessage('model', '**Error:** Network error while calling Gemini API.', []);
+            appendMessage('model', '**Error:** ' + @json('Network error while calling ' . $siteName . ' AI.'), []);
         } finally {
             isSubmitting = false;
             btn.disabled = false;

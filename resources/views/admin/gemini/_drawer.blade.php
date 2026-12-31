@@ -20,7 +20,7 @@
             </svg>
             <div class="min-w-0">
                 <div class="flex items-center gap-1.5">
-                    <span class="text-sm font-semibold text-slate-800 dark:text-slate-100">Gemini</span>
+                    <span class="text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">{{ $siteName }} AI</span>
                     <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-600 dark:bg-indigo-500/15 dark:text-indigo-300">Read-Only</span>
                 </div>
                 <select id="gemini-drawer-model" class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 bg-transparent focus:outline-none cursor-pointer">
@@ -35,7 +35,7 @@
                     class="p-2 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:text-slate-400 dark:hover:bg-slate-800 transition-colors">
                 <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
             </button>
-            <a id="gemini-drawer-expand-link" href="{{ route('admin.gemini') }}" title="Open Full Gemini Workspace"
+            <a id="gemini-drawer-expand-link" href="{{ route('admin.gemini') }}" title="Open Full {{ $siteName }} AI Workspace"
                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-500/10 transition-colors">
                 Full UI
                 <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
@@ -54,7 +54,7 @@
                 <path d="M12 2C12 7.52 16.48 12 22 12C16.48 12 12 16.48 12 22C12 16.48 7.52 12 2 12C7.52 12 12 7.52 12 2Z" fill="url(#geminiGradDrawer)"/>
             </svg>
             <h3 class="text-lg font-semibold bg-gradient-to-r from-[#4285F4] via-[#9B72CB] to-[#D96570] bg-clip-text text-transparent">
-                Ask Gemini anything
+                Ask {{ $siteName }} AI anything
             </h3>
             <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
                 Query live users, wallet balances, service transactions, pending funding, API logs, or plans from any admin screen.
@@ -403,7 +403,7 @@
                 loader.remove();
 
                 if (!res.ok || !data.success) {
-                    appendDrawerMessage('model', '**Error:** ' + (data.message || 'Unable to query Gemini right now.'), []);
+                    appendDrawerMessage('model', '**Error:** ' + (data.message || @json('Unable to query ' . $siteName . ' AI right now.')), []);
                 } else {
                     drawerConversationId = data.conversation.id;
                     document.getElementById('gemini-drawer-expand-link').href = '{{ route('admin.gemini') }}?c=' + drawerConversationId;
@@ -411,7 +411,7 @@
                 }
             } catch (err) {
                 loader.remove();
-                appendDrawerMessage('model', '**Error:** Network error while contacting Gemini.', []);
+                appendDrawerMessage('model', '**Error:** ' + @json('Network error while contacting ' . $siteName . ' AI.'), []);
             } finally {
                 drawerBusy = false;
                 sendBtn.disabled = false;

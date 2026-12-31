@@ -109,11 +109,22 @@ class GeminiAssistantTest extends TestCase
         $this->assertSame('AIzaTestSecretKey123', AppSetting::get('gemini_api_key'));
         $this->assertSame('gemini-helium', AppSetting::get('gemini_model'));
 
+        $expectedAiTitle = (view()->shared('siteName') ?: config('app.name', 'PayPulse')) . ' AI';
+
         $this->get(route('admin.settings.api-keys'))
             ->assertStatus(200)
-            ->assertSee('Google Gemini AI')
+            ->assertSee($expectedAiTitle)
             ->assertSee('API Key Configured')
+            ->assertDontSee('Google Gemini AI')
+            ->assertDontSee('Google AI Studio')
             ->assertDontSee('AIzaTestSecretKey123');
+
+        $this->get(route('admin.gemini'))
+            ->assertStatus(200)
+            ->assertSee($expectedAiTitle)
+            ->assertSee('Ask ' . $expectedAiTitle)
+            ->assertDontSee('Gemini Helium')
+            ->assertDontSee('Ask Gemini anything');
     }
 
     public function test_super_admin_can_ask_gemini_with_function_calling_and_persist_history(): void

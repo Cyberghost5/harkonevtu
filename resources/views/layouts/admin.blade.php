@@ -361,7 +361,7 @@
                    style="{{ $g ? 'background:'.$themeColor.';color:#fff' : 'color:rgba(255,255,255,0.7)' }}"
                    @unless($g) onmouseover="this.style.background='rgba(255,255,255,0.08)';this.style.color='#fff';" onmouseout="this.style.background='transparent';this.style.color='rgba(255,255,255,0.7)';" @endunless>
                     <svg class="h-4 w-4 flex-shrink-0" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C12 7.52 16.48 12 22 12C16.48 12 12 16.48 12 22C12 16.48 7.52 12 2 12C7.52 12 12 7.52 12 2Z"/></svg>
-                    Gemini AI
+                    {{ $siteName }} AI
                 </a>
 
                 @php $a = request()->routeIs('admin.monitoring'); @endphp
@@ -441,7 +441,7 @@
                 <div class="flex items-center gap-3 ml-auto">
                     @if(auth()->user()->isSuperAdmin())
                     <button type="button" onclick="openGeminiDrawer()"
-                            title="Ask Gemini AI"
+                            title="Ask {{ $siteName }} AI"
                             class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-[#f0f4f9] hover:bg-[#e3eaf3] dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 transition-colors">
                         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none">
                             <defs>
@@ -453,7 +453,7 @@
                             </defs>
                             <path d="M12 2C12 7.52 16.48 12 22 12C16.48 12 12 16.48 12 22C12 16.48 7.52 12 2 12C7.52 12 12 7.52 12 2Z" fill="url(#geminiGradTopbar)"/>
                         </svg>
-                        <span class="hidden sm:inline">Ask Gemini</span>
+                        <span class="hidden sm:inline">Ask {{ $siteName }} AI</span>
                     </button>
                     @endif
 

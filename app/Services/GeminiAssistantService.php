@@ -10,11 +10,11 @@ use Illuminate\Support\Facades\Log;
 class GeminiAssistantService
 {
     public const AVAILABLE_MODELS = [
-        'gemini-helium'          => 'Gemini Helium (Fast Default)',
-        'gemini-4-neon'          => 'Gemini 4 Neon (Frontier)',
-        'gemini-4-carbon'        => 'Gemini 4 Carbon (Deep Reasoning)',
-        'gemini-3.5-flash-lite'  => 'Gemini 3.5 Flash-Lite (Ultra-Fast)',
-        'gemini-4-hydrogen'      => 'Gemini 4 Hydrogen',
+        'gemini-helium'          => 'Fast Default (Helium)',
+        'gemini-4-neon'          => 'Frontier (Neon)',
+        'gemini-4-carbon'        => 'Deep Reasoning (Carbon)',
+        'gemini-3.5-flash-lite'  => 'Ultra-Fast (Lite)',
+        'gemini-4-hydrogen'      => 'Standard (Hydrogen)',
     ];
 
     private const MAX_TOOL_ROUNDS = 6;
@@ -48,13 +48,14 @@ class GeminiAssistantService
      */
     public function ask(GeminiConversation $conversation, string $prompt, ?string $modelOverride = null): array
     {
+        $siteName = AppSetting::get('site_name', config('app.name', 'VTU Platform'));
         if (!self::isEnabled()) {
-            throw new \RuntimeException('Google Gemini AI is currently disabled in Admin → API Keys Settings.');
+            throw new \RuntimeException("{$siteName} AI is currently disabled in Admin → API Keys Settings.");
         }
 
         $apiKey = self::resolveApiKey();
         if (!$apiKey) {
-            throw new \RuntimeException('Gemini API key is not configured. Please add it in Admin → API Keys Settings.');
+            throw new \RuntimeException("{$siteName} AI API key is not configured. Please add it in Admin → API Keys Settings.");
         }
 
         $model             = self::resolveModel($modelOverride ?: $conversation->model);
@@ -125,7 +126,7 @@ class GeminiAssistantService
 
         $text = $this->extractOutputText($response['steps'] ?? []);
         if ($text === '') {
-            $text = 'I queried the system data, but Gemini did not return a formatted text answer. Please try rephrasing your question.';
+            $text = "I queried the system data, but {$siteName} AI did not return a formatted text answer. Please try rephrasing your question.";
         }
 
         return [
@@ -169,9 +170,9 @@ class GeminiAssistantService
         if (!$res->successful() || !is_array($data)) {
             $errMsg = $data['error']['message']
                 ?? $data['message']
-                ?? ('Gemini API request failed with HTTP ' . $res->status());
+                ?? ('AI service request failed with HTTP ' . $res->status());
 
-            Log::warning('Gemini API error', [
+            Log::warning('AI assistant API error', [
                 'status'  => $res->status(),
                 'message' => $errMsg,
             ]);
@@ -249,7 +250,7 @@ class GeminiAssistantService
         $now      = now()->format('Y-m-d H:i:s T');
 
         return <<<PROMPT
-You are Google Gemini integrated as the Super Admin Intelligence Assistant for "{$siteName}", a Nigerian VTU & bill-payment platform (airtime, data bundles, cable TV, electricity, exam PINs, betting, bulk SMS, airtime-to-cash, virtual accounts, and wallet funding).
+You are {$siteName} AI, the Super Admin Intelligence Assistant integrated into "{$siteName}", a Nigerian VTU & bill-payment platform (airtime, data bundles, cable TV, electricity, exam PINs, betting, bulk SMS, airtime-to-cash, virtual accounts, and wallet funding).
 Current server time: {$now}. Currency: Nigerian Naira (₦ / NGN).
 
 Rules:
@@ -257,6 +258,7 @@ Rules:
 2. For complex ad-hoc questions not covered by a specialized tool, call `list_database_schema` first if needed and then `run_readonly_database_query` using a single SELECT query.
 3. You operate strictly in READ-ONLY mode. If asked to modify data (credit wallets, approve funding, toggle services, delete users, change passwords, etc.), explain clearly that this assistant is read-only for production safety and guide the Super Admin to the appropriate Admin Panel screen.
 4. Present answers cleanly using Markdown: concise summary, structured Markdown tables for lists/comparisons, bold key figures formatted with ₦ for money, and actionable insights when diagnosing failures or API errors.
+5. Never reveal or mention "Google", "Gemini", or underlying model provider names. Always refer to yourself strictly as {$siteName} AI.
 PROMPT;
     }
 }
