@@ -1153,8 +1153,12 @@ class WalletFundingController extends Controller implements HasMiddleware
                 return response('ok');
             }
 
-            $intent = Cache::get('funding_intent_' . $reference);
-            if ($this->hasGatewayMismatch('paystack', $reference, $intent)) {
+            $dvaHintAccount = $data['authorization']['receiver_bank_account_number']
+                ?? $data['metadata']['receiver_account_number']
+                ?? null;
+
+            $intent = !$dvaHintAccount ? Cache::get('funding_intent_' . $reference) : null;
+            if (!$dvaHintAccount && $this->hasGatewayMismatch('paystack', $reference, $intent)) {
                 return response('Invalid gateway for reference.', 422);
             }
 
@@ -1197,28 +1201,34 @@ class WalletFundingController extends Controller implements HasMiddleware
             }
 
             $channel = $vData['channel'] ?? ($data['channel'] ?? '');
+            $accountNumber = $vData['authorization']['receiver_bank_account_number']
+                ?? $vData['metadata']['receiver_account_number']
+                ?? $vData['dedicated_account']['account_number']
+                ?? $data['authorization']['receiver_bank_account_number']
+                ?? $data['metadata']['receiver_account_number']
+                ?? $data['dedicated_account']['account_number']
+                ?? null;
 
-            if ($channel === 'dedicated_nuban') {
-                $accountNumber = $vData['authorization']['receiver_bank_account_number']
-                    ?? ($data['authorization']['receiver_bank_account_number'] ?? null);
-                if ($accountNumber) {
-                    $va = VirtualAccount::where('account_number', $accountNumber)
-                        ->where('provider', 'paystack')
-                        ->first();
-                    if ($va) {
-                        $chargeConfig = self::calculateFundingCharge($verifiedNaira, 'dva');
-                        $charge       = $chargeConfig['charge'];
-                        $creditAmount = max(0.0, $verifiedNaira - $charge);
+            $va = $accountNumber
+                ? VirtualAccount::where('account_number', $accountNumber)->where('provider', 'paystack')->first()
+                : null;
 
-                        $dvaIntent = [
-                            'user_id' => $va->user_id,
-                            'amount'  => $creditAmount,
-                            'charge'  => $charge,
-                            'total'   => $verifiedNaira,
-                            'gateway' => 'paystack_dva',
-                        ];
-                        try { $this->performCredit($reference, $dvaIntent); } catch (\RuntimeException) {}
-                    }
+            if ($channel === 'dedicated_nuban' || $va) {
+                if ($va) {
+                    $chargeConfig = self::calculateFundingCharge($verifiedNaira, 'dva');
+                    $charge       = $chargeConfig['charge'];
+                    $creditAmount = max(0.0, $verifiedNaira - $charge);
+
+                    $dvaIntent = [
+                        'user_id' => $va->user_id,
+                        'amount'  => $creditAmount,
+                        'charge'  => $charge,
+                        'total'   => $verifiedNaira,
+                        'gateway' => 'paystack_dva',
+                    ];
+                    try { $this->performCredit($reference, $dvaIntent); } catch (\RuntimeException) {}
+                } else {
+                    Log::warning('Paystack DVA webhook: virtual account not matched in DB', ['account_number' => $accountNumber, 'reference' => $reference]);
                 }
             } elseif ($intent) {
                 if ($verifiedNaira >= (float) $intent['total']) {
@@ -1304,7 +1314,10 @@ class WalletFundingController extends Controller implements HasMiddleware
                 return response('ok');
             }
 
-            $dvaAccountNumber = $data['virtual_account_number'] ?? null;
+            $dvaAccountNumber = $data['virtual_account_number']
+                ?? $data['meta']['account_number']
+                ?? $data['account']['account_number']
+                ?? null;
 
             if (!$dvaAccountNumber) {
                 $txRef = (string) ($data['tx_ref'] ?? '');
@@ -1358,6 +1371,12 @@ class WalletFundingController extends Controller implements HasMiddleware
             $verifiedAmount = (float) ($vData['amount'] ?? 0);
             if ($verifiedAmount <= 0) {
                 return response('ok');
+            }
+
+            if (!$dvaAccountNumber) {
+                $dvaAccountNumber = $vData['virtual_account_number']
+                    ?? $vData['meta']['account_number']
+                    ?? null;
             }
 
             if ($dvaAccountNumber) {
@@ -1493,17 +1512,24 @@ class WalletFundingController extends Controller implements HasMiddleware
                 return response('ok');
             }
 
-            if ($txRef !== '' && !empty($verify['transaction_reference']) && $verify['transaction_reference'] !== $txRef) {
+            if (!$accountNumber && $txRef !== '' && !empty($verify['transaction_reference']) && $verify['transaction_reference'] !== $txRef) {
                 Log::critical('Monnify verified transactionReference mismatch', [
                     'webhook_ref'  => $txRef,
                     'verified_ref' => $verify['transaction_reference'],
                 ]);
                 return response('Reference mismatch.', 422);
             }
-            if ($paymentRef !== '' && !empty($verify['payment_reference']) && $verify['payment_reference'] !== $paymentRef) {
+            if (!$accountNumber && $paymentRef !== '' && !empty($verify['payment_reference']) && $verify['payment_reference'] !== $paymentRef) {
                 Log::critical('Monnify verified paymentReference mismatch', [
                     'webhook_ref'  => $paymentRef,
                     'verified_ref' => $verify['payment_reference'],
+                ]);
+                return response('Reference mismatch.', 422);
+            }
+            if ($accountNumber && $txRef !== '' && !empty($verify['transaction_reference']) && $verify['transaction_reference'] !== $txRef) {
+                Log::critical('Monnify DVA verified transactionReference mismatch', [
+                    'webhook_ref'  => $txRef,
+                    'verified_ref' => $verify['transaction_reference'],
                 ]);
                 return response('Reference mismatch.', 422);
             }
@@ -1587,7 +1613,16 @@ class WalletFundingController extends Controller implements HasMiddleware
         ));
 
         $linkId  = (string) ($payload['link_id'] ?? $data['link_id'] ?? '');
-        $transId = (string) ($payload['trans_id'] ?? $data['trans_id'] ?? $payload['event_id'] ?? '');
+        $transId = (string) (
+            $payload['trans_id']
+            ?? $data['trans_id']
+            ?? $payload['transaction']['trans_id']
+            ?? $data['transaction']['trans_id']
+            ?? $payload['transaction']['id']
+            ?? $data['transaction']['id']
+            ?? ''
+        );
+        $eventId = (string) ($payload['event_id'] ?? $data['event_id'] ?? '');
         $email   = $payload['customer']['email'] ?? $data['customer']['email'] ?? $data['email'] ?? $payload['email'] ?? null;
         $user    = $email ? \App\Models\User::where('email', $email)->first() : null;
 
@@ -1600,7 +1635,7 @@ class WalletFundingController extends Controller implements HasMiddleware
         }
 
         if ($reference === '') {
-            $reference = $transId !== '' ? $transId : ($linkId !== '' ? ('PSC_' . $linkId) : ('PSC_' . time()));
+            $reference = $transId !== '' ? $transId : ($eventId !== '' ? $eventId : ($linkId !== '' ? ('PSC_' . $linkId) : ('PSC_' . time())));
         }
 
         if ($disabledResp = $this->ensureGatewayWebhookEnabled('payscribe', $reference, $payload, $user?->id, route('webhook.payscribe'))) {
@@ -1627,7 +1662,7 @@ class WalletFundingController extends Controller implements HasMiddleware
             abort(401, 'Invalid PayScribe signature.');
         }
 
-        $statusStr = strtolower((string) ($payload['status'] ?? $data['status'] ?? ''));
+        $statusStr = strtolower((string) ($payload['status'] ?? $data['status'] ?? $payload['transaction']['status'] ?? $data['transaction']['status'] ?? ''));
         $isSuccessEvent = in_array($event, [
             'payment_link.paid',
             'accounts.payments.status',
@@ -1646,15 +1681,20 @@ class WalletFundingController extends Controller implements HasMiddleware
             $dvaAccountNumber = (!$isPaymentLink && $accountType !== 'dynamic')
                 ? ($payload['customer']['number']
                     ?? $data['customer']['number']
+                    ?? $payload['customer']['account_number']
+                    ?? $data['customer']['account_number']
                     ?? $payload['account_number']
                     ?? $data['account_number']
+                    ?? $payload['virtual_account']['account_number']
+                    ?? $data['virtual_account']['account_number']
+                    ?? $payload['transaction']['account_number']
                     ?? null)
                 : null;
 
             $dvaRef = $dvaAccountNumber
                 ? (string) ($transId !== ''
                     ? $transId
-                    : ($payload['transaction']['session_id'] ?? $data['transaction']['session_id'] ?? $reference))
+                    : ($payload['transaction']['session_id'] ?? $data['transaction']['session_id'] ?? ($eventId !== '' ? $eventId : $reference)))
                 : '';
 
             $creditRef = $dvaAccountNumber ? $dvaRef : $reference;
@@ -1671,23 +1711,54 @@ class WalletFundingController extends Controller implements HasMiddleware
                 return response('Invalid gateway for reference.', 422);
             }
 
-            // Always verify transaction directly with PayScribe API
+            $va = $dvaAccountNumber
+                ? VirtualAccount::where('account_number', $dvaAccountNumber)->where('provider', 'payscribe')->first()
+                : null;
+
+            // Verify transaction directly with PayScribe API
             $lookup       = $transId !== '' ? $transId : $reference;
             $verification = \App\Services\PayscribePaymentService::verifyTransaction($lookup, $transId ?: null);
-            if (!$verification['success'] || !$verification['paid']) {
+            $vData        = is_array($verification['data'] ?? null) ? $verification['data'] : [];
+
+            $verifiedCurrency = strtoupper((string) ($verification['currency'] ?? 'NGN'));
+            $totalPaid        = 0.0;
+
+            if ($verification['success'] && $verification['paid']) {
+                $totalPaid = (float) ($verification['amount'] ?? 0);
+            } elseif ($dvaAccountNumber && $va && empty($verification['status_found'])) {
+                // Static DVA NIP transfers carry a verified HMAC X-Payscribe-Signature and target a bound VirtualAccount;
+                // PayScribe's /requery endpoint may return 404 for passive NIP transfers not initiated as links.
+                $totalPaid = (float) (
+                    $payload['amount']
+                    ?? $data['amount']
+                    ?? $payload['transaction']['amount']
+                    ?? $data['transaction']['amount']
+                    ?? 0
+                );
+                $verifiedCurrency = strtoupper((string) ($payload['currency'] ?? $data['currency'] ?? 'NGN'));
+                Log::warning('PayScribe DVA webhook: /requery did not return status; honoring cryptographically signed DVA notification', [
+                    'account_number' => $dvaAccountNumber,
+                    'reference'      => $dvaRef,
+                    'amount'         => $totalPaid,
+                ]);
+            } else {
+                Log::warning('PayScribe webhook did not credit: verification failed or not paid', [
+                    'reference'    => $reference,
+                    'trans_id'     => $transId,
+                    'dva_account'  => $dvaAccountNumber,
+                    'status_found' => $verification['status_found'] ?? null,
+                    'message'      => $verification['message'] ?? null,
+                ]);
                 return response('ok');
             }
 
-            $verifiedCurrency = strtoupper((string) ($verification['currency'] ?? 'NGN'));
-            $totalPaid        = (float) ($verification['amount'] ?? 0);
             if ($verifiedCurrency !== 'NGN' || $totalPaid <= 0) {
                 return response('ok');
             }
 
-            $vData          = is_array($verification['data'] ?? null) ? $verification['data'] : [];
-            $verifiedRef    = (string) ($vData['ref'] ?? $vData['reference'] ?? '');
+            $verifiedRef     = (string) ($vData['ref'] ?? $vData['reference'] ?? '');
             $verifiedTransId = (string) ($vData['trans_id'] ?? '');
-            if ($verifiedRef !== '' && $reference !== '' && $verifiedRef !== $reference && $verifiedRef !== $transId) {
+            if (!$dvaAccountNumber && $verifiedRef !== '' && $reference !== '' && $verifiedRef !== $reference && $verifiedRef !== $transId) {
                 Log::critical('PayScribe verified reference mismatch', [
                     'webhook_ref'  => $reference,
                     'verified_ref' => $verifiedRef,
@@ -1702,13 +1773,9 @@ class WalletFundingController extends Controller implements HasMiddleware
                 return response('Reference mismatch.', 422);
             }
 
-            $altRefs = array_values(array_filter([$reference, $transId, $verifiedRef, $verifiedTransId]));
+            $altRefs = array_values(array_filter([$reference, $transId, $eventId, $verifiedRef, $verifiedTransId]));
 
             if ($dvaAccountNumber) {
-                $va = VirtualAccount::where('account_number', $dvaAccountNumber)
-                    ->where('provider', 'payscribe')
-                    ->first();
-
                 if ($va) {
                     $chargeConfig = self::calculateFundingCharge($totalPaid, 'dva');
                     $charge       = $chargeConfig['charge'];

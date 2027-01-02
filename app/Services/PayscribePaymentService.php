@@ -259,7 +259,7 @@ class PayscribePaymentService
 
         // Official Payscribe transaction requery endpoint - query trans_id (PayScribe UUID) if provided, otherwise reference
         $lookupId = (!empty($transId)) ? $transId : $reference;
-        $endpoint = self::getBaseUrl() . '/requery/?trans_id=' . urlencode($lookupId);
+        $endpoint = self::getBaseUrl() . '/requery?trans_id=' . urlencode($lookupId);
         $startTime = hrtime(true);
 
         try {
@@ -272,12 +272,25 @@ class PayscribePaymentService
             $resData = $response->json() ?? [];
             $details = $resData['message']['details'] ?? $resData['data']['details'] ?? $resData['data'] ?? $resData['details'] ?? $resData;
 
-            $statusStr = strtolower((string) ($details['status'] ?? $resData['status'] ?? ''));
-            $isPaid = in_array($statusStr, ['success', 'successful', 'paid', 'completed'], true);
-            $success = $response->successful() && $isPaid;
+            $rawStatus = $details['transaction_status']
+                ?? $details['status']
+                ?? $details['transaction']['status']
+                ?? $resData['transaction_status']
+                ?? (is_string($resData['status'] ?? null) ? $resData['status'] : '');
+            $statusStr   = strtolower(trim((string) $rawStatus));
+            $statusFound = $response->successful() && $statusStr !== '';
+            $isPaid      = $response->successful() && in_array($statusStr, ['success', 'successful', 'paid', 'completed'], true);
+            $success     = $isPaid;
 
-            $amount = (float) ($details['amount'] ?? $details['paid_amount'] ?? $details['unit'] ?? 0);
-            $currency = strtoupper((string) ($details['currency'] ?? 'NGN'));
+            $amount = (float) (
+                $details['amount']
+                ?? $details['paid_amount']
+                ?? $details['total_amount']
+                ?? $details['unit']
+                ?? $details['transaction']['amount']
+                ?? 0
+            );
+            $currency = strtoupper((string) ($details['currency'] ?? $details['transaction']['currency'] ?? 'NGN'));
 
             ApiLog::record([
                 'user_id'         => auth()->id(),
@@ -286,7 +299,7 @@ class PayscribePaymentService
                 'reference'       => $reference,
                 'endpoint'        => $endpoint,
                 'method'          => 'GET',
-                'payload'         => ['trans_id' => $reference],
+                'payload'         => ['trans_id' => $lookupId],
                 'response'        => $resData ?: ['raw' => $response->body()],
                 'http_status'     => $response->status(),
                 'duration_ms'     => $durationMs,
@@ -297,24 +310,26 @@ class PayscribePaymentService
                 $errorMsg = $resData['description'] ?? $resData['message'] ?? 'Could not verify transaction with Payscribe.';
                 self::$lastError = is_array($errorMsg) ? implode(', ', $errorMsg) : (string) $errorMsg;
                 return [
-                    'success'   => false,
-                    'paid'      => false,
-                    'amount'    => $amount,
-                    'currency'  => $currency,
-                    'reference' => $reference,
-                    'message'   => self::$lastError,
-                    'data'      => $resData,
+                    'success'      => false,
+                    'paid'         => false,
+                    'status_found' => false,
+                    'amount'       => $amount,
+                    'currency'     => $currency,
+                    'reference'    => $reference,
+                    'message'      => self::$lastError,
+                    'data'         => $resData,
                 ];
             }
 
             return [
-                'success'   => $success,
-                'paid'      => $isPaid,
-                'amount'    => $amount,
-                'currency'  => $currency,
-                'reference' => $reference,
-                'message'   => $resData['description'] ?? $resData['message'] ?? ($isPaid ? 'Payment verified successfully.' : 'Payment is still pending.'),
-                'data'      => $details,
+                'success'      => $success,
+                'paid'         => $isPaid,
+                'status_found' => $statusFound,
+                'amount'       => $amount,
+                'currency'     => $currency,
+                'reference'    => $reference,
+                'message'      => $resData['description'] ?? $resData['message'] ?? ($isPaid ? 'Payment verified successfully.' : 'Payment is still pending.'),
+                'data'         => $details,
             ];
         } catch (\Exception $e) {
             $durationMs = (int) round((hrtime(true) - $startTime) / 1e6);
@@ -328,7 +343,7 @@ class PayscribePaymentService
                 'reference'       => $reference,
                 'endpoint'        => $endpoint,
                 'method'          => 'GET',
-                'payload'         => ['trans_id' => $reference],
+                'payload'         => ['trans_id' => $lookupId],
                 'response'        => ['error' => $e->getMessage()],
                 'http_status'     => 500,
                 'duration_ms'     => $durationMs,
@@ -336,13 +351,14 @@ class PayscribePaymentService
             ]);
 
             return [
-                'success'   => false,
-                'paid'      => false,
-                'amount'    => 0.0,
-                'currency'  => 'NGN',
-                'reference' => $reference,
-                'message'   => self::$lastError,
-                'data'      => [],
+                'success'      => false,
+                'paid'         => false,
+                'status_found' => false,
+                'amount'       => 0.0,
+                'currency'     => 'NGN',
+                'reference'    => $reference,
+                'message'      => self::$lastError,
+                'data'         => [],
             ];
         }
     }
@@ -382,7 +398,7 @@ class PayscribePaymentService
                         // Prevent replay attacks (5 minutes tolerance)
                         if (abs(time() - (int) $timestamp) <= 300) {
                             $expectedHash = hash_hmac('sha256', "{$timestamp}.{$eventId}.{$rawBody}", $secretKey);
-                            if (hash_equals($expectedHash, $hash)) {
+                            if (hash_equals(strtolower($expectedHash), strtolower($hash))) {
                                 return true;
                             }
                         }
@@ -391,13 +407,13 @@ class PayscribePaymentService
 
                 // Standard HMAC-SHA256 (Payscribe official documentation)
                 $computedSha256 = hash_hmac('sha256', $rawBody, $secretKey);
-                if (hash_equals($computedSha256, $signature)) {
+                if (hash_equals(strtolower($computedSha256), strtolower(trim((string) $signature)))) {
                     return true;
                 }
 
                 // Fallback HMAC-SHA512
                 $computedSha512 = hash_hmac('sha512', $rawBody, $secretKey);
-                if (hash_equals($computedSha512, $signature)) {
+                if (hash_equals(strtolower($computedSha512), strtolower(trim((string) $signature)))) {
                     return true;
                 }
             }

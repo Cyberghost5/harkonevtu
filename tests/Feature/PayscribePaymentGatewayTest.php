@@ -1088,6 +1088,88 @@ class PayscribePaymentGatewayTest extends TestCase
         $this->assertEquals(3200, (float) $user->wallet()->value('balance'));
     }
 
+    public function test_payscribe_dva_handles_transaction_status_and_requery_404_while_rejecting_explicit_failure(): void
+    {
+        $user = $this->createVerifiedUser(['name' => 'Oscar Martinez', 'email' => 'oscar@dunder.com']);
+        $wallet = $user->wallet()->create(['balance' => 100]);
+
+        $accountNumber = '5300112233';
+        \App\Models\VirtualAccount::create([
+            'user_id'        => $user->id,
+            'provider'       => 'payscribe',
+            'account_number' => $accountNumber,
+            'bank_name'      => 'palmpay',
+            'bank_code'      => '100033',
+            'account_name'   => 'PAYSCRIBE/OSCAR MARTINEZ',
+        ]);
+
+        Http::fake([
+            '*api.payscribe.ng/api/v1/requery*' => Http::sequence()
+                // 1st call: PayScribe returns transaction_status instead of status
+                ->push([
+                    'status'  => true,
+                    'message' => [
+                        'details' => [
+                            'trans_id'           => 'tx_dva_seq_1',
+                            'transaction_status' => 'success',
+                            'amount'             => 2500,
+                            'currency'           => 'NGN',
+                        ],
+                    ],
+                ], 200)
+                // 2nd call: /requery returns 404 for static NIP DVA transfer
+                ->push([
+                    'status'      => false,
+                    'description' => 'Transaction not found',
+                ], 404)
+                // 3rd call: /requery explicitly returns failed -> must NOT credit
+                ->push([
+                    'status'  => true,
+                    'message' => [
+                        'details' => [
+                            'trans_id' => 'tx_dva_seq_3',
+                            'status'   => 'failed',
+                            'amount'   => 9000,
+                            'currency' => 'NGN',
+                        ],
+                    ],
+                ], 200),
+        ]);
+
+        $sendSigned = function (array $payloadArray) {
+            $json = json_encode($payloadArray);
+            $sig  = hash_hmac('sha256', $json, PayscribePaymentService::getSecretKey());
+            return $this->call('POST', '/webhook/payscribe', [], [], [], [
+                'HTTP_X_PAYSCRIBE_SIGNATURE' => $sig,
+                'CONTENT_TYPE'               => 'application/json',
+            ], $json);
+        };
+
+        $sendSigned([
+            'event_type'  => 'accounts.payment.status',
+            'trans_id'    => 'tx_dva_seq_1',
+            'amount'      => 2500,
+            'customer'    => ['account_number' => $accountNumber],
+        ])->assertStatus(200);
+        $this->assertEquals(2600, (float) $wallet->fresh()->balance);
+
+        $sendSigned([
+            'event_type'  => 'accounts.payment.status',
+            'trans_id'    => 'tx_dva_seq_2',
+            'transaction' => ['amount' => 1500, 'session_id' => 'sess_2'],
+            'customer'    => ['number' => $accountNumber],
+        ])->assertStatus(200);
+        $this->assertEquals(4100, (float) $wallet->fresh()->balance);
+
+        $sendSigned([
+            'event_type' => 'accounts.payment.status',
+            'trans_id'   => 'tx_dva_seq_3',
+            'amount'     => 9000,
+            'customer'   => ['number' => $accountNumber],
+        ])->assertStatus(200);
+        $this->assertEquals(4100, (float) $wallet->fresh()->balance);
+    }
+
     public function test_disabled_gateway_accounts_do_not_appear_in_web_fund_auto(): void
     {
         $user = $this->createVerifiedUser(['name' => 'Dwight Schrute', 'email' => 'dwight@dunder.com']);

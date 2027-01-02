@@ -10,9 +10,9 @@ class MonnifyService
 {
     private static function getBaseUrl(): string
     {
-        $mode = AppSetting::get('monnify_mode', 'sandbox');
-        return $mode === 'production' 
-            ? 'https://api.monnify.com' 
+        $mode = strtolower(trim((string) AppSetting::get('monnify_mode', 'sandbox')));
+        return in_array($mode, ['production', 'live'], true)
+            ? 'https://api.monnify.com'
             : 'https://sandbox.monnify.com';
     }
 
@@ -21,8 +21,8 @@ class MonnifyService
      */
     public static function getAccessToken(): ?string
     {
-        $apiKey = AppSetting::get('monnify_api_key');
-        $secretKey = AppSetting::get('monnify_secret_key');
+        $apiKey    = trim((string) AppSetting::get('monnify_api_key'));
+        $secretKey = trim((string) AppSetting::get('monnify_secret_key'));
 
         if (!$apiKey || !$secretKey) {
             Log::warning('Monnify API Key or Secret Key not configured.');
@@ -152,7 +152,18 @@ class MonnifyService
 
         $start = hrtime(true);
         try {
-            $response   = Http::withToken($accessToken)->acceptJson()->timeout(15)->get($url);
+            $response = Http::withToken($accessToken)->acceptJson()->timeout(15)->get($url);
+
+            // Some Monnify/web-server edges reject pipe characters (%7C) inside the URL path; retry with query-string lookup
+            if (!$response->successful() && !empty($transactionReference)) {
+                $fallbackUrl = $baseUrl . '/api/v2/merchant/transactions/query?transactionReference=' . urlencode($transactionReference);
+                $fallbackResp = Http::withToken($accessToken)->acceptJson()->timeout(15)->get($fallbackUrl);
+                if ($fallbackResp->successful() || $fallbackResp->status() < $response->status()) {
+                    $response = $fallbackResp;
+                    $url      = $fallbackUrl;
+                }
+            }
+
             $durationMs = (int) ((hrtime(true) - $start) / 1e6);
             $body       = $response->json() ?? [];
             $respBody   = $body['responseBody'] ?? [];

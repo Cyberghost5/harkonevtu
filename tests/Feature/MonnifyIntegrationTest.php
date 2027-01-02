@@ -175,4 +175,57 @@ class MonnifyIntegrationTest extends TestCase
 
         $response->assertStatus(401);
     }
+
+    public function test_monnify_dva_webhook_handles_pipe_reference_fallback_and_differing_payment_reference(): void
+    {
+        $user = User::factory()->create();
+        $wallet = $user->wallet()->create(['balance' => 100]);
+
+        VirtualAccount::create([
+            'user_id'        => $user->id,
+            'provider'       => 'monnify',
+            'bank_name'      => 'Moniepoint Microfinance Bank',
+            'bank_code'      => '50515',
+            'account_number' => '8100223344',
+            'account_name'   => $user->name,
+        ]);
+
+        $payload = [
+            'eventType' => 'SUCCESSFUL_TRANSACTION',
+            'eventData' => [
+                'transactionReference'          => 'MNFY|43|20270102150000|000123',
+                'paymentReference'              => 'NIP_SESSION_12345',
+                'amountPaid'                    => 3500.00,
+                'destinationAccountInformation' => ['accountNumber' => '8100223344'],
+            ],
+        ];
+        $payloadStr = json_encode($payload);
+        $signature  = hash_hmac('sha512', $payloadStr, 'mock_monnify_secret_key');
+
+        Http::fake([
+            'https://sandbox.monnify.com/api/v1/auth/login' => Http::response([
+                'requestSuccessful' => true,
+                'responseBody'      => ['accessToken' => 'mock_access_token'],
+            ], 200),
+            // Simulate %7C path rejection on /v2/transactions/... followed by success on /v2/merchant/transactions/query
+            'https://sandbox.monnify.com/api/v2/transactions/*' => Http::response(['requestSuccessful' => false], 404),
+            'https://sandbox.monnify.com/api/v2/merchant/transactions/query*' => Http::response([
+                'requestSuccessful' => true,
+                'responseBody'      => [
+                    'transactionReference' => 'MNFY|43|20270102150000|000123',
+                    'paymentReference'     => 'DVA_MONNIFY_INTERNAL_REF',
+                    'paymentStatus'        => 'PAID',
+                    'currencyCode'         => 'NGN',
+                    'amountPaid'           => 3500.00,
+                ],
+            ], 200),
+        ]);
+
+        $this->withHeaders([
+            'monnify-signature' => $signature,
+            'Content-Type'      => 'application/json',
+        ])->postJson(route('webhook.monnify'), $payload)->assertStatus(200);
+
+        $this->assertEquals(3600.00, (float) $wallet->fresh()->balance);
+    }
 }
